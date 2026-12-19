@@ -1,0 +1,8 @@
+secrets.json
+farm_start.txt
+game_goals.json
+goal_notified.flag
+venv/
+__pycache__/
+*.pyc
+*.zip
