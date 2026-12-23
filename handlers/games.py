@@ -3,6 +3,7 @@ import html
 import math
 import time
 
+from database import db
 from formatting import b, c
 from handlers.common import safe_edit
 from handlers.confirmation import ask
@@ -13,7 +14,6 @@ from keyboards.main_kb import cancel_wizard_keyboard, main_keyboard
 from services.accounts import get_bot_names, update_idle_config
 from services.asf_api import execute
 from services.games import GAMES, search_steam_app
-from services.monitor import load_goals, save_goals
 
 
 def select_target(bot, call):
@@ -136,15 +136,11 @@ def process_game(bot, chat_id, text, state, mode):
             def apply_game():
                 end_ts = time.time() + hrs * 3600.0
                 end_dt = datetime.datetime.fromtimestamp(end_ts).strftime("%d.%m %H:%M")
-                goals = [
-                    g
-                    for g in load_goals()
-                    if not (g["bot"] == t_bot and str(g["app_id"]) == str(aid))
-                ]
-                goals.append({"bot": t_bot, "app_id": aid, "title": title, "end_ts": end_ts})
                 execute(f"play {t_bot} {aid}")
                 update_idle_config(t_bot, aid, mode="set")
-                save_goals(goals)
+                db.schedule(
+                    chat_id, {"bot": t_bot, "app_id": aid, "title": title, "end_ts": end_ts}
+                )
                 bot.send_message(
                     chat_id,
                     "⏱ "

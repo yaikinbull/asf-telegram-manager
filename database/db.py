@@ -1,0 +1,157 @@
+"""SQLite is the durable queue. Never hold a transaction during an IPC request."""
+
+import json
+import math
+import sqlite3
+import time
+from contextlib import closing, contextmanager
+from datetime import datetime
+
+from config import ADMIN_IDS, DB_PATH, GOALS_FILE, OWNER_ID
+
+
+@contextmanager
+def connection():
+    # A connection belongs only to its calling thread and closes even on rollback.
+    with closing(sqlite3.connect(DB_PATH, timeout=10)) as conn:
+        conn.row_factory = sqlite3.Row
+        with conn:
+            yield conn
+
+
+def initialize():
+    DB_PATH.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with connection() as conn:
+        conn.executescript("""
+        CREATE TABLE IF NOT EXISTS timers (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL,
+          bot_name TEXT NOT NULL, action TEXT NOT NULL, execute_at REAL NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending', app_id TEXT DEFAULT '', title TEXT DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS due ON timers(status, execute_at);
+        CREATE UNIQUE INDEX IF NOT EXISTS active ON timers(bot_name,action,app_id)
+          WHERE status='pending';
+        CREATE TABLE IF NOT EXISTS settings (
+          chat_id INTEGER PRIMARY KEY, summary_interval INTEGER NOT NULL DEFAULT 86400,
+          next_summary REAL NOT NULL, notify_disconnect INTEGER NOT NULL DEFAULT 1,
+          compact INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS events_log (
+          id INTEGER PRIMARY KEY, created_at REAL NOT NULL, bot_name TEXT NOT NULL,
+          event_type TEXT NOT NULL, message TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS recent ON events_log(created_at);
+        CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        """)
+        conn.execute("BEGIN IMMEDIATE")
+        today = datetime.now().replace(hour=21, minute=0, second=0).timestamp()
+        for uid in ADMIN_IDS:
+            interval = 86400 if uid == OWNER_ID else 0
+            conn.execute(
+                "INSERT OR IGNORE INTO settings(chat_id,summary_interval,next_summary,notify_disconnect) VALUES(?,?,?,?)",
+                (
+                    uid,
+                    interval,
+                    today if today + 60 > time.time() else today + 86400,
+                    int(uid == OWNER_ID),
+                ),
+            )
+        if not conn.execute("SELECT 1 FROM metadata WHERE key='legacy_import'").fetchone():
+            if GOALS_FILE.exists():
+                goals = json.loads(GOALS_FILE.read_text(encoding="utf-8"))
+                if not isinstance(goals, list):
+                    raise ValueError("Invalid legacy timers")
+                for goal in goals:
+                    _schedule(conn, OWNER_ID, goal)
+            conn.execute("INSERT INTO metadata VALUES('legacy_import','1')")
+
+
+def _schedule(conn, uid, goal):
+    when = float(goal["end_ts"])
+    if not math.isfinite(when):
+        raise ValueError("Invalid deadline")
+    conn.execute(
+        """INSERT OR REPLACE INTO timers(chat_id,bot_name,action,execute_at,app_id,title)
+                    VALUES(?,?,'stop_game',?,?,?)""",
+        (uid, goal["bot"], when, str(goal["app_id"]), goal["title"]),
+    )
+
+
+def schedule(uid, goal):
+    with connection() as conn:
+        _schedule(conn, uid, goal)
+
+
+def pending():
+    with connection() as conn:
+        return [
+            dict(row)
+            for row in conn.execute("""SELECT id,chat_id,bot_name AS bot,
+            action,execute_at AS end_ts,app_id,title FROM timers
+            WHERE status='pending' ORDER BY execute_at,id""")
+        ]
+
+
+def clear():
+    with connection() as conn:
+        conn.execute("UPDATE timers SET status='cancelled' WHERE status='pending'")
+
+
+def finish(goal, status="done"):
+    with connection() as conn:
+        conn.execute("UPDATE timers SET status=? WHERE id=?", (status, goal["id"]))
+        _event(conn, "timer_" + status, goal["action"], goal["bot"])
+
+
+def _event(conn, kind, message, name):
+    conn.execute(
+        "INSERT INTO events_log(created_at,bot_name,event_type,message) VALUES(?,?,?,?)",
+        (time.time(), name, kind, message),
+    )
+
+
+def event(kind, message, name="ASF"):
+    with connection() as conn:
+        _event(conn, kind, message, name)
+
+
+def history(days=1):
+    with connection() as conn:
+        return dict(
+            conn.execute(
+                """SELECT event_type,count(*) FROM events_log
+            WHERE created_at>=? GROUP BY event_type""",
+                (time.time() - days * 86400,),
+            )
+        )
+
+
+def settings():
+    with connection() as conn:
+        return {
+            r["chat_id"]: dict(r)
+            for r in conn.execute("SELECT * FROM settings")
+            if r["chat_id"] in ADMIN_IDS
+        }
+
+
+def advance_summary(uid):
+    with connection() as conn:
+        conn.execute(
+            """UPDATE settings SET next_summary=next_summary+
+          (1+CAST((?-next_summary)/summary_interval AS INTEGER))*summary_interval
+          WHERE chat_id=? AND summary_interval>0""",
+            (time.time(), uid),
+        )
+
+
+def offline():
+    with connection() as conn:
+        row = conn.execute("SELECT value FROM metadata WHERE key='offline'").fetchone()
+        return bool(row and row[0] == "1")
+
+
+def set_offline(value, message):
+    with connection() as conn:
+        conn.execute("INSERT OR REPLACE INTO metadata VALUES('offline',?)", (str(int(value)),))
+        _event(conn, "ipc_down" if value else "ipc_up", message, "ASF")

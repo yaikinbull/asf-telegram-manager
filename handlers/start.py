@@ -1,3 +1,4 @@
+from database import db
 from formatting import b, c
 from handlers.confirmation import ask
 from handlers.state import USER_WIZARD
@@ -10,7 +11,7 @@ from keyboards.main_kb import (
     main_keyboard,
 )
 from services.asf_api import send_asf_command
-from services.monitor import build_daily_summary, format_bots_status, save_goals
+from services.monitor import build_daily_summary, format_bots_status
 from services.system_ops import send_config_backup
 
 QUICK_COMMANDS = {"⏸ Пауза фарма": "pause ASF", "▶️ Возобновить фарм": "resume ASF"}
@@ -38,16 +39,34 @@ def handle_message(bot, message):
             )
             if command == "/help":
                 return
+        if command == "/summary" and text.split()[1:] in (["1"], ["7"]):
+            days = int(text.split()[1])
+            counts = db.history(days)
+            labels = {
+                "ipc_down": "Потери связи с ASF",
+                "ipc_up": "Восстановления связи",
+                "connected": "Подключения к Steam",
+                "disconnected": "Отключения от Steam",
+                "farm_complete": "Завершения фарма",
+                "timer_done": "Выполненные таймеры",
+                "timer_failed": "Ошибки таймеров",
+                "timer_unknown": "Неизвестный результат",
+            }
+            lines = [f"📈 События за {days} дн."]
+            lines.extend(f"{label}: {counts.get(key, 0)}" for key, label in labels.items())
+            return bot.send_message(
+                chat_id, "\n".join(lines), reply_markup=dashboard_inline_keyboard()
+            )
         if command == "/summary":
             return bot.send_message(
-                chat_id, build_daily_summary(), reply_markup=dashboard_inline_keyboard()
+                chat_id, build_daily_summary(chat_id), reply_markup=dashboard_inline_keyboard()
             )
         if command == "/backup":
             return send_config_backup(bot, chat_id)
         if command == "/clear_timers":
 
             def clear():
-                save_goals([])
+                db.clear()
                 bot.send_message(chat_id, "✅ Таймеры удалены.")
 
             return ask(bot, chat_id, "Удалить все таймеры игр?", clear)
@@ -62,7 +81,7 @@ def handle_message(bot, message):
     if text == "📊 Панель управления":
         bot.send_chat_action(message.chat.id, "typing")
         bot.send_message(
-            message.chat.id, format_bots_status(), reply_markup=dashboard_inline_keyboard()
+            message.chat.id, format_bots_status(chat_id), reply_markup=dashboard_inline_keyboard()
         )
     elif text == "➕ Добавить бота":
         USER_WIZARD[chat_id] = {"mode": "add_bot", "step": "name"}

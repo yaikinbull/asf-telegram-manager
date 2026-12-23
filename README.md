@@ -73,3 +73,22 @@ Keep the backup chat private. The ZIP contains sensitive files and the copy
 delivered to Telegram remains there after local cleanup.
 
 Run offline tests with `python -m unittest discover -s tests` (Python 3.12).
+
+## Persistent data and monitoring
+
+SQLite uses the standard Python library. The default DB_PATH is data/bot.db
+relative to BASE_DIR. Absolute paths are supported. Keep BASE_DIR and the DB
+outside the updater's release directories. The first launch imports
+game_goals.json once in a transaction. The original JSON stays unchanged.
+SQLite becomes authoritative. Before downgrading to a JSON-only release,
+reconcile pending timers to avoid replaying expired tasks or losing new ones.
+The ASF configuration archive does not include this database by default.
+
+The monitor reads pending tasks at startup and every minute. A failed IPC
+check delays retries by 15, 30, 60, 120, 240, 480 and then 600 seconds.
+Use /summary 1 or /summary 7 for rolling event counts. /summary keeps the
+existing dashboard. Settings are per chat in SQLite. summary_interval is in
+seconds (zero disables), next_summary is a Unix timestamp, notify_disconnect
+and compact are 0/1 flags. The first admin receives the daily report at
+21:00 server time by default. Logs go to stdout and BASE_DIR/logs/bot.log
+with three rotated files of 5 MiB each.

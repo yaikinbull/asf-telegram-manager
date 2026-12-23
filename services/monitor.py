@@ -1,35 +1,25 @@
 import datetime
 import html
-import json
+import logging
 import time
 
-from config import GOALS_FILE, OWNER_ID, START_TIME_FILE
+from config import ADMIN_IDS, OWNER_ID, START_TIME_FILE
+from database import db
 from formatting import b, c, it
 from keyboards.main_kb import dashboard_inline_keyboard
 from services.accounts import update_idle_config
-from services.asf_api import IPCError, execute, fetch_bots
+from services.asf_api import IPCError, Rejected, execute, fetch_bots
 from services.games import GAMES
-from services.storage import changes, write_json
+from services.storage import changes
+
+log = logging.getLogger("asf_manager")
 
 
-def load_goals():
+def format_bots_status(chat_id=OWNER_ID, result=None):
     try:
-        with GOALS_FILE.open(encoding="utf-8") as f:
-            goals = json.load(f)
-    except FileNotFoundError:
-        return []
-    if not isinstance(goals, list):
-        raise ValueError("Invalid timers")
-    return goals
-
-
-def save_goals(goals):
-    write_json(GOALS_FILE, goals)
-
-
-def format_bots_status():
-    try:
-        result = fetch_bots()
+        compact = db.settings().get(chat_id, {}).get("compact")
+        if result is None:
+            result = fetch_bots()
         if not result:
             return "⚠️ " + b("Боты не найдены") + " в конфигурации ASF."
         now_str = datetime.datetime.now().strftime("%H:%M:%S")
@@ -45,6 +35,9 @@ def format_bots_status():
                 "CardsRemaining", 0
             )
             current_games = cf.get("CurrentGamesFarming", [])
+            if compact:
+                lines.append(("🟢 " if is_conn else "🔴 ") + b(sname) + f" · 🃏 {cards_left}")
+                continue
             if not is_conn:
                 lines.append("🔴 " + b(sname) + " — Не в сети (оффлайн / ждёт код)")
                 continue
@@ -84,7 +77,7 @@ def format_bots_status():
         return "🚨 Ошибка обработки статуса ASF."
 
 
-def build_daily_summary():
+def build_daily_summary(chat_id=OWNER_ID, result=None):
     try:
         with open(START_TIME_FILE, "r", encoding="utf-8") as f:
             start_ts = float(f.read().strip())
@@ -93,7 +86,7 @@ def build_daily_summary():
     now_str = datetime.datetime.now().strftime("%H:%M:%S")
     elapsed_hours = max(0.0, (time.time() - start_ts) / 3600.0)
     elapsed_days = elapsed_hours / 24.0
-    goals = load_goals()
+    goals = db.pending()
     timers_block = ""
     if goals:
         t_lines = [
@@ -113,7 +106,7 @@ def build_daily_summary():
         + f" {elapsed_hours:.1f} ч. (~{elapsed_days:.1f} дн.)"
         + timers_block
         + "\n\n"
-        + format_bots_status()
+        + format_bots_status(chat_id, result)
     )
 
 
@@ -121,110 +114,148 @@ def notify(bot, *args, **kwargs):
     try:
         bot.send_message(*args, **kwargs)
     except Exception:
+        log.warning("Telegram notification failed")
         return False
     return True
 
 
-def expire_goals(bot):
-    with changes:
-        goals = load_goals()
-        due = [g for g in goals if "end_ts" in g and g["end_ts"] <= time.time()]
-    for goal in due:
+def expire_goals(bot, stop=None):
+    for goal in db.pending():
+        if goal["end_ts"] > time.time() or (stop and stop.is_set()):
+            break
+        uid = goal["chat_id"] if goal["chat_id"] in ADMIN_IDS else OWNER_ID
+        name, aid = goal["bot"], goal["app_id"]
         with changes:
-            current = load_goals()
+            current = db.pending()
             if goal not in current:
                 continue
-            name, aid = goal["bot"], str(goal["app_id"])
-            # A newer timer on the same account takes precedence.
-            remaining = [g for g in current if g != goal]
-            if not any(g["bot"] == name and g.get("end_ts", 0) > time.time() for g in remaining):
-                execute(f"play {name} 0")
-            update_idle_config(name, aid, mode="remove")
-            save_goals(remaining)
-        notify(
-            bot,
-            OWNER_ID,
-            "🏁 "
-            + b("Таймер игры сработал!")
-            + "\n👤 Аккаунт: "
-            + c(html.escape(name))
-            + "\n🎮 Игра: "
-            + b(html.escape(goal["title"]))
-            + f" ({c(aid)})\n🛑 Игра остановлена и убрана из Idle.",
-        )
-
-
-def monitor_asf(bot):
-    bot_states = {}
-    asf_alive = True
-    last_report_date = None
-    while True:
-        time.sleep(60)
-        now = datetime.datetime.now()
-        try:
-            expire_goals(bot)
-        except Exception:
-            # Leave unfinished work on disk for the next tick.
-            pass
-        if now.hour == 21 and now.minute == 0 and last_report_date != now.date():
-            last_report_date = now.date()
             try:
-                notify(
-                    bot, OWNER_ID, build_daily_summary(), reply_markup=dashboard_inline_keyboard()
-                )
-            except Exception:
-                pass
-        if now.minute % 3 != 0:
-            continue
-        try:
-            result = fetch_bots()
-            if not asf_alive:
-                asf_alive = True
-                notify(bot, OWNER_ID, "✅ " + b("Связь с ASF восстановлена!"))
-            for name, info in result.items():
-                is_connected = info.get("IsConnectedAndLoggedOn", False)
-                cf = info.get("CardsFarmer", {})
-                cards_left = sum(
-                    g.get("CardsRemaining", 0) for g in cf.get("GamesToFarm", [])
-                ) or cf.get("CardsRemaining", 0)
-                now_farming = cf.get("NowFarming", False)
-                prev = bot_states.get(name)
-                if prev is not None:
-                    if prev["connected"] and not is_connected:
-                        notify(
-                            bot,
-                            OWNER_ID,
-                            "⚠️ " + b(f"Бот [{html.escape(name)}] отключился от Steam!"),
-                        )
-                    elif not prev["connected"] and is_connected:
-                        notify(
-                            bot,
-                            OWNER_ID,
-                            "✅ " + b(f"Бот [{html.escape(name)}] снова в сети Steam."),
-                        )
-                    if (
-                        (prev["farming"] or prev["cards"] > 0)
-                        and not now_farming
-                        and cards_left == 0
-                        and is_connected
+                if goal["action"] == "stop_game":
+                    if not any(
+                        g["bot"] == name
+                        and g["action"] == "stop_game"
+                        and g["end_ts"] > time.time()
+                        for g in current
                     ):
-                        notify(
-                            bot,
-                            OWNER_ID,
-                            "🎉 "
-                            + b(f"Бот [{html.escape(name)}] закончил фармить карточки")
-                            + " и перешёл в режим накрутки часов!",
-                        )
-                bot_states[name] = {
-                    "connected": is_connected,
-                    "cards": cards_left,
-                    "farming": now_farming,
-                }
+                        execute(f"play {name} 0")
+                    update_idle_config(name, aid, mode="remove")
+                    message = (
+                        "🏁 "
+                        + b("Таймер игры сработал!")
+                        + "\n👤 Аккаунт: "
+                        + c(html.escape(name))
+                        + "\n🎮 Игра: "
+                        + b(html.escape(goal["title"]))
+                        + f" ({c(aid)})\n🛑 Игра остановлена и убрана из Idle."
+                    )
+                elif goal["action"] in ("start", "stop", "pause", "resume"):
+                    execute(f"{goal['action']} {name}")
+                    message = "✅ Таймер выполнен: " + c(html.escape(name))
+                elif goal["action"] == "restart" and name == "ASF":
+                    # Never replay a restart when its response was lost.
+                    db.finish(goal, "dispatched")
+                    execute("restart")
+                    message = "✅ Перезапуск ASF запрошен."
+                else:
+                    raise ValueError("Unsupported timer")
+            except Rejected:
+                db.finish(goal, "failed")
+                message = "⚠️ ASF отклонил команду таймера: " + c(html.escape(name))
+            except IPCError:
+                if goal["action"] != "restart":
+                    raise
+                message = "⚠️ Результат перезапуска ASF неизвестен. Проверьте статус."
+                db.finish(goal, "unknown")
+            except (ValueError, OSError, KeyError):
+                db.finish(goal, "failed")
+                message = "⚠️ Не удалось выполнить таймер: " + c(html.escape(name))
+            else:
+                db.finish(goal)
+        log.info("Processed timer %s", goal["id"])
+        notify(bot, uid, message)
+
+
+def track_accounts(bot, states, result, settings):
+    for name, info in result.items():
+        connected = info.get("IsConnectedAndLoggedOn", False)
+        cf = info.get("CardsFarmer") or {}
+        cards = sum(g.get("CardsRemaining", 0) for g in cf.get("GamesToFarm") or []) or cf.get(
+            "CardsRemaining", 0
+        )
+        farming = cf.get("NowFarming", False)
+        previous = states.get(name)
+        states[name] = (connected, farming, cards)
+        if previous is None:
+            continue
+        if previous[0] != connected:
+            message = (
+                "✅ " + b(f"Бот [{html.escape(name)}] снова в сети Steam.")
+                if connected
+                else "⚠️ " + b(f"Бот [{html.escape(name)}] отключился от Steam!")
+            )
+            db.event("connected" if connected else "disconnected", message, name)
+            for uid, options in settings.items():
+                if options["notify_disconnect"]:
+                    notify(bot, uid, message)
+        if (previous[1] or previous[2] > 0) and not farming and cards == 0 and connected:
+            message = (
+                "🎉 "
+                + b(f"Бот [{html.escape(name)}] закончил фармить карточки")
+                + " и перешёл в режим накрутки часов!"
+            )
+            db.event("farm_complete", message, name)
+            notify(bot, OWNER_ID, message)
+
+
+def monitor_asf(bot, stop):
+    states = {}
+    offline = None
+    retry = 15
+    next_check = 0
+    while not stop.is_set():
+        delay = 60
+        try:
+            if offline is None:
+                offline = db.offline()
+            settings = db.settings()
+            reports = [
+                uid
+                for uid, row in settings.items()
+                if row["summary_interval"] > 0 and row["next_summary"] <= time.time()
+            ]
+            due = any(g["end_ts"] <= time.time() for g in db.pending())
+            if offline or reports or due or time.monotonic() >= next_check:
+                result = fetch_bots()
+                next_check = time.monotonic() + 180
+                if due:
+                    expire_goals(bot, stop)
+                if offline:
+                    message = "✅ " + b("Связь с ASF восстановлена!")
+                    db.set_offline(False, message)
+                    offline = False
+                    log.info("ASF IPC restored")
+                    notify(bot, OWNER_ID, message)
+                retry = 15
+                track_accounts(bot, states, result, settings)
+                for uid in reports:
+                    if notify(
+                        bot,
+                        uid,
+                        build_daily_summary(uid, result),
+                        reply_markup=dashboard_inline_keyboard(),
+                    ):
+                        db.advance_summary(uid)
+        except IPCError as exc:
+            delay = retry
+            retry = min(600, retry * 2)
+            if not offline:
+                offline = True
+                try:
+                    db.set_offline(True, str(exc))
+                except Exception:
+                    log.error("Cannot persist IPC state")
+                log.warning("ASF IPC unavailable: %s", exc)
+                notify(bot, OWNER_ID, "🚨 " + str(exc))
         except Exception as exc:
-            if asf_alive:
-                asf_alive = False
-                notify(
-                    bot,
-                    OWNER_ID,
-                    "🚨 " + (str(exc) if isinstance(exc, IPCError) else b("ASF не отвечает!")),
-                )
+            log.error("Monitor tick failed (%s)", type(exc).__name__)
+        stop.wait(delay)

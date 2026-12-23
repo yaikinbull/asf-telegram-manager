@@ -9,6 +9,10 @@ class IPCError(Exception):
     """Only fixed, user-facing descriptions belong here."""
 
 
+class Rejected(IPCError):
+    """ASF explicitly declined an operation."""
+
+
 def _request(method, url, timeout, **kwargs):
     try:
         response = method(
@@ -34,7 +38,7 @@ def _request(method, url, timeout, **kwargs):
     if not isinstance(data, dict):
         raise IPCError("Неожиданный формат ответа ASF.")
     if data.get("Success") is False:
-        raise IPCError("ASF отклонил запрос.")
+        raise Rejected("ASF отклонил запрос.")
     return data
 
 

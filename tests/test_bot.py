@@ -17,6 +17,7 @@ accounts.mkdir()
 with patch.dict(
     os.environ,
     dict(
+        DB_PATH="data/bot.db",
         BASE_DIR=str(root),
         ASF_CONFIG_DIR=str(accounts),
         BACKUP_DIR=str(root),
@@ -27,17 +28,19 @@ with patch.dict(
     ),
 ):
     import main
+    from database import db
     from handlers import confirmation, state
     from services import asf_api, monitor
 
 
 class BotTests(unittest.TestCase):
     def setUp(self):
-        self.assertEqual(monitor.GOALS_FILE.parent, root)
+        self.assertEqual(db.DB_PATH, root / "data/bot.db")
+        db.initialize()
         confirmation._pending.clear()
         state.USER_WIZARD.clear()
         state.TARGET_BOT.clear()
-        monitor.save_goals([])
+        db.clear()
         self.bot = Mock()
         self.bot.send_message.return_value.message_id = 77
         self.message = main.admin_only(self.bot, main.handle_message)
@@ -139,17 +142,17 @@ class BotTests(unittest.TestCase):
         self.assertEqual(cfg.read_text(), "{}")
         self.click(token)
         self.click(token)
-        self.assertEqual(len(monitor.load_goals()), 1)
+        self.assertEqual(len(db.pending()), 1)
         self.post.assert_called_once()
         with patch("services.monitor.time.time", return_value=10**10):
             self.post.side_effect = requests.ConnectionError("private")
             with self.assertRaises(asf_api.IPCError):
                 monitor.expire_goals(self.bot)
-            self.assertEqual(len(monitor.load_goals()), 1)
+            self.assertEqual(len(db.pending()), 1)
             self.post.side_effect = None
             self.bot.send_message.side_effect = OSError()
             monitor.expire_goals(self.bot)
-            self.assertEqual(monitor.load_goals(), [])
+            self.assertEqual(db.pending(), [])
 
     def test_ipc(self):
         for status in (401, 403):
@@ -169,25 +172,25 @@ class BotTests(unittest.TestCase):
         from concurrent.futures import ThreadPoolExecutor
 
         (accounts / "one.json").write_text("{}")
-        monitor.save_goals([dict(bot="one", app_id="1", title="game", end_ts=1)])
+        db.schedule(1, dict(bot="one", app_id="1", title="game", end_ts=1))
         with ThreadPoolExecutor(4) as pool:
             list(pool.map(monitor.expire_goals, [self.bot] * 4))
         self.post.assert_called_once()
-        self.assertEqual(monitor.load_goals(), [])
+        self.assertEqual(db.pending(), [])
 
     def test_recovery(self):
-        with (
-            patch.object(monitor, "datetime") as clock,
-            patch.object(monitor.time, "sleep", side_effect=[None, None, StopIteration]),
-            patch.object(
-                monitor, "fetch_bots", side_effect=[asf_api.IPCError("offline"), {}]
-            ) as fetch,
-        ):
-            clock.datetime.now.return_value = NS(hour=12, minute=0)
+        stop = Mock()
+        stop.is_set.side_effect = [False, False, False, True]
+        with patch.object(
+            monitor,
+            "fetch_bots",
+            side_effect=[asf_api.IPCError("offline"), asf_api.IPCError("offline"), {}],
+        ) as fetch:
             self.bot.send_message.side_effect = [OSError(), None]
-            with self.assertRaises(StopIteration):
-                monitor.monitor_asf(self.bot)
-            self.assertEqual(fetch.call_count, 2)
+            monitor.monitor_asf(self.bot, stop)
+            self.assertEqual(fetch.call_count, 3)
+            self.assertEqual(self.bot.send_message.call_count, 2)
+            self.assertEqual([x.args[0] for x in stop.wait.call_args_list], [15, 30, 60])
             self.assertIn("восстановлена", self.bot.send_message.call_args.args[1])
 
     def test_credentials(self):
@@ -209,3 +212,110 @@ class BotTests(unittest.TestCase):
         self.assertNotIn("private", record.getMessage())
         self.post.return_value.json.return_value = {"Result": "1:example example-password"}
         self.assertNotIn("example", asf_api.send_asf_command("status"))
+
+    def test_import_and_restart(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            legacy = Path(tmp) / "game_goals.json"
+            legacy.write_text(
+                json.dumps(
+                    [
+                        dict(bot="legacy", app_id="1", title="game", end_ts=1),
+                        dict(bot="future", app_id="2", title="new", end_ts=10**10),
+                    ]
+                )
+            )
+            (accounts / "legacy.json").write_text("{}")
+            with (
+                patch.object(db, "GOALS_FILE", legacy),
+                patch.object(db, "DB_PATH", Path(tmp) / "data/bot.db"),
+            ):
+                db.initialize()
+                with db.connection() as conn:
+                    conn.execute(
+                        "UPDATE settings SET compact=1,notify_disconnect=0 WHERE chat_id=1"
+                    )
+                stop = Mock()
+                stop.is_set.side_effect = [False, False, False, True]
+                monitor.monitor_asf(self.bot, stop)
+                db.initialize()
+                self.assertEqual([x["bot"] for x in db.pending()], ["future"])
+                self.assertEqual(db.settings()[1]["compact"], 1)
+                self.assertEqual(db.settings()[1]["notify_disconnect"], 0)
+                self.assertEqual(db.history(7)["timer_done"], 1)
+                self.assertTrue(legacy.exists())
+                self.post.assert_called_once()
+
+    def test_db_close(self):
+        import sqlite3
+
+        with self.assertRaises(RuntimeError):
+            with db.connection() as conn:
+                conn.execute("DELETE FROM settings")
+                raise RuntimeError
+        with self.assertRaises(sqlite3.ProgrammingError):
+            conn.execute("SELECT 1")
+        self.assertIn(1, db.settings())
+
+    def test_summary_history(self):
+        db.event("farm_complete", "test")
+        for period in (1, 7):
+            self.send(f"/summary {period}")
+            self.assertIn("Завершения фарма: ", self.bot.send_message.call_args.args[1])
+        self.get.assert_not_called()
+
+    def test_sigterm(self):
+        import subprocess
+        import sys
+
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(
+                os.environ,
+                BASE_DIR=tmp,
+                DB_PATH="data/bot.db",
+                BOT_TOKEN="1:example",
+                ADMIN_IDS="1",
+                ASF_IPC_PASSWORD="example",
+            )
+            script = """
+import os,signal
+from unittest.mock import patch
+import main
+def terminate(*args,**kwargs):
+    os.kill(os.getpid(),signal.SIGTERM)
+with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.telebot.TeleBot,'infinity_polling',terminate),patch('services.monitor.fetch_bots',return_value={}):
+    main.main()
+"""
+            result = subprocess.run(
+                [sys.executable, "-c", script],
+                env=env,
+                timeout=10,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("Bot stopped", result.stdout)
+            self.assertIn("Bot stopped", (Path(tmp) / "logs/bot.log").read_text())
+
+    def test_rotation(self):
+        import logging
+        from logging.handlers import RotatingFileHandler
+
+        from services import logging_setup
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(logging_setup, "LOG_DIR", Path(tmp)),
+            patch.object(logging_setup.logging, "getLogger", return_value=logging.Logger("test")),
+        ):
+            logger = logging_setup.setup_logging()
+            handler = next(h for h in logger.handlers if isinstance(h, RotatingFileHandler))
+            try:
+                self.assertEqual(handler.maxBytes, 5 * 1024 * 1024)
+                self.assertEqual(handler.backupCount, 3)
+                for _ in range(5):
+                    handler.doRollover()
+                self.assertEqual(len(list(Path(tmp).glob("bot.log*"))), 4)
+            finally:
+                handler.close()

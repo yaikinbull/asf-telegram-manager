@@ -41,3 +41,6 @@ def _credentials():
 
 BOT_TOKEN, ADMIN_IDS, ASF_IPC_PASSWORD = _credentials()
 OWNER_ID = ADMIN_IDS[0]
+
+DB_PATH = BASE_DIR / (os.getenv("DB_PATH") or "data/bot.db")
+LOG_DIR = BASE_DIR / "logs"
