@@ -319,3 +319,175 @@ with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.tele
                 self.assertEqual(len(list(Path(tmp).glob("bot.log*"))), 4)
             finally:
                 handler.close()
+
+    def test_large_fleet(self):
+        from xml.etree import ElementTree
+
+        from keyboards.bots_kb import fleet_keyboard
+        from services.fleet import select, status
+
+        fleet = {
+            f"{i:03d}_*<>&" + ("Ф" * 80): {
+                "IsConnectedAndLoggedOn": i < 100,
+                "CardsFarmer": {
+                    "NowFarming": i < 70,
+                    "Paused": 70 <= i < 80,
+                    "CurrentGamesFarming": [{"GameName": "<&>" * 300}],
+                },
+            }
+            for i in range(107)
+        }
+        seen = []
+        for i in range(11):
+            names, page, total = select(fleet, "all", i)
+            self.assertEqual((page, total), (i, 11))
+            self.assertEqual(len(names), 10 if i < 10 else 7)
+            seen.extend(names)
+            for compact in (True, False):
+                text = status(fleet, names, compact)
+                self.assertIn("Всего ботов: 107 | Онлайн: 100", text)
+                self.assertIn("Фармят: 70 | На паузе: 10", text)
+                self.assertIn("_*&lt;&gt;&amp;", text)
+                self.assertLessEqual(len(text), 4096)
+                ElementTree.fromstring("<root>" + text + "</root>")
+            for mode in ("status", "power", "target", "stealth"):
+                kb = fleet_keyboard(mode, names, page, total, db.settings()[2])
+                for row in kb.keyboard:
+                    for button in row:
+                        self.assertLessEqual(len(button.callback_data.encode()), 64)
+        self.assertEqual(seen, list(fleet))
+        self.assertEqual(select(fleet, "farm", 0)[2], 7)
+        self.assertEqual(len(select(fleet, "paused", 1)[0]), 7)
+
+    def test_navigation(self):
+        result = {f"unit_{i:03d}": {} for i in range(103)}
+        self.get.return_value.json.return_value = {"Result": result}
+        self.send("/status")
+        self.assertIn("unit_009", self.bot.send_message.call_args.args[1])
+        self.click("page:status:10")
+        self.assertIn("unit_102", self.bot.edit_message_text.call_args.kwargs["text"])
+        self.assertIn(
+            "Стр. 11/11",
+            str(
+                [
+                    btn.text
+                    for row in self.bot.edit_message_text.call_args.kwargs["reply_markup"].keyboard
+                    for btn in row
+                ]
+            ),
+        )
+        self.click("page:status:9")
+        self.assertIn("unit_090", self.bot.edit_message_text.call_args.kwargs["text"])
+
+    def test_find_login(self):
+        from handlers import fleet
+
+        self.addCleanup(fleet._search.clear)
+        (accounts / "named_1.json").write_text('{"SteamLogin":"FindMe123"}')
+        self.get.return_value.json.return_value = {"Result": {"named_1": {}, "other": {}}}
+        self.click("search:status")
+        self.send("NDME")
+        text = self.bot.send_message.call_args.args[1]
+        self.assertIn("named_1", text)
+        self.assertNotIn("other", text)
+        self.assertNotIn("FindMe", text)
+        self.click(self.yes())
+        self.assertIn("named_1", self.bot.edit_message_text.call_args.kwargs["text"])
+
+    def test_code_layout(self):
+        self.post.return_value.json.return_value = {
+            "Result": "\n".join(f"<unit_{i}> sample" for i in range(103))
+        }
+        self.send("🔐 Код 2FA")
+        text = self.bot.send_message.call_args.args[1]
+        self.assertEqual(text.count("sample"), 10)
+        self.click("page:codes:10")
+        text = self.bot.edit_message_text.call_args.kwargs["text"]
+        self.assertIn("&lt;unit_102&gt;", text)
+        self.assertEqual(text.count("sample"), 3)
+
+    def test_old_settings(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(db, "DB_PATH", Path(tmp) / "test.db"),
+        ):
+            with db.connection() as conn:
+                conn.execute(
+                    "CREATE TABLE settings(chat_id INTEGER PRIMARY KEY, summary_interval INTEGER,next_summary REAL,notify_disconnect INTEGER,compact INTEGER)"
+                )
+                conn.execute("INSERT INTO settings VALUES(1,7200,0,1,1)")
+            db.initialize()
+            self.user.id = 1
+            self.click("notify:notify_ipc")
+            self.click("notify:notify_disconnect")
+            self.click("notify:summary_interval")
+            self.click("filter:status:farm")
+            self.click("compact:status:0")
+            db.initialize()
+            row = db.settings()[1]
+            self.assertEqual(
+                [
+                    row[k]
+                    for k in (
+                        "compact",
+                        "notify_ipc",
+                        "notify_disconnect",
+                        "summary_interval",
+                        "bot_filter",
+                    )
+                ],
+                [0, 0, 0, 0, "farm"],
+            )
+            self.click("notify:summary_interval")
+            self.assertEqual(db.settings()[1]["summary_interval"], 7200)
+
+    def test_game_cache(self):
+        from services.games import _lookup, search_steam_app
+
+        _lookup.cache_clear()
+        self.get.return_value.json.return_value = {"items": [{"id": 123, "name": "Test"}]}
+        self.assertEqual(search_steam_app("Test"), ("123", "Test"))
+        self.assertEqual(search_steam_app(" test "), ("123", "Test"))
+        self.assertEqual(search_steam_app("570"), ("570", "AppID 570"))
+        self.get.assert_called_once()
+
+    def test_notification_routing(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(db, "DB_PATH", Path(tmp) / "test.db"),
+        ):
+            db.initialize()
+            db.change_setting(1, "notify_ipc")
+            db.change_setting(2, "notify_ipc")
+            stop = Mock()
+            stop.is_set.side_effect = [False, False, True]
+            with patch.object(monitor, "fetch_bots", side_effect=[asf_api.IPCError("offline"), {}]):
+                monitor.monitor_asf(self.bot, stop)
+            self.assertEqual([x.args[0] for x in self.bot.send_message.call_args_list], [2, 2])
+            self.bot.reset_mock()
+            db.change_setting(1, "notify_disconnect")
+            monitor.track_accounts(self.bot, {"one": (True, False, 0)}, {"one": {}}, db.settings())
+            self.bot.send_message.assert_not_called()
+
+    def test_large_summary(self):
+        from xml.etree import ElementTree
+
+        for i in range(12):
+            db.schedule(2, dict(bot=f"{i}<&>" * 40, app_id="123", title="<&>" * 60, end_ts=10**10))
+        result = {
+            f"unit{i}" + "<&>" * 90: {
+                "IsConnectedAndLoggedOn": True,
+                "CardsFarmer": {
+                    "NowFarming": True,
+                    "CurrentGamesFarming": [{"GameName": "<&>" * 200}],
+                },
+            }
+            for i in range(120)
+        }
+        text = monitor.build_daily_summary(2, result)
+        self.assertLessEqual(len(text), 4096)
+        ElementTree.fromstring("<root>" + text + "</root>")
+        self.click("page:timers:1")
+        text = self.bot.edit_message_text.call_args.kwargs["text"]
+        self.assertEqual(text.count("осталось"), 2)
+        ElementTree.fromstring("<root>" + text + "</root>")

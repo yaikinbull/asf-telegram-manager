@@ -1,17 +1,19 @@
+import html
+
 from database import db
-from formatting import b, c
+from formatting import b, c, escaped
+from handlers import fleet
 from handlers.confirmation import ask
 from handlers.state import USER_WIZARD
 from handlers.system import reset_timer
 from handlers.wizard import process_wizard
-from keyboards.bots_kb import twofa_inline_keyboard
 from keyboards.main_kb import (
     cancel_wizard_keyboard,
     dashboard_inline_keyboard,
     main_keyboard,
 )
 from services.asf_api import send_asf_command
-from services.monitor import build_daily_summary, format_bots_status
+from services.monitor import build_daily_summary
 from services.system_ops import send_config_backup
 
 QUICK_COMMANDS = {"⏸ Пауза фарма": "pause ASF", "▶️ Возобновить фарм": "resume ASF"}
@@ -80,9 +82,7 @@ def handle_message(bot, message):
         return
     if text == "📊 Панель управления":
         bot.send_chat_action(message.chat.id, "typing")
-        bot.send_message(
-            message.chat.id, format_bots_status(chat_id), reply_markup=dashboard_inline_keyboard()
-        )
+        fleet.show(bot, chat_id)
     elif text == "➕ Добавить бота":
         USER_WIZARD[chat_id] = {"mode": "add_bot", "step": "name"}
         bot.send_message(
@@ -96,12 +96,7 @@ def handle_message(bot, message):
         )
     elif text == "🔐 Код 2FA":
         bot.send_chat_action(message.chat.id, "typing")
-        res = send_asf_command("2fa ASF")
-        bot.send_message(
-            message.chat.id,
-            "🔐 " + b("Коды Steam Guard:") + "\n" + c(res),
-            reply_markup=twofa_inline_keyboard(),
-        )
+        fleet.codes(bot, chat_id)
     elif text == "📦 Бэкап конфигов":
         send_config_backup(bot, message.chat.id)
     else:
@@ -110,7 +105,9 @@ def handle_message(bot, message):
 
         def forward():
             reply = send_asf_command(cmd)
-            bot.reply_to(message, c(reply[:3900]), reply_markup=main_keyboard())
+            bot.reply_to(
+                message, c(escaped(html.unescape(reply), 3900)), reply_markup=main_keyboard()
+            )
 
         if text in QUICK_COMMANDS or cmd.lower().strip() in {"status", "stats", "help", "version"}:
             forward()

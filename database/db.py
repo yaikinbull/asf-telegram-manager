@@ -44,15 +44,26 @@ def initialize():
         CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
         conn.execute("BEGIN IMMEDIATE")
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(settings)")}
+        if "notify_ipc" not in columns:
+            conn.execute("ALTER TABLE settings ADD COLUMN notify_ipc INTEGER NOT NULL DEFAULT 0")
+            conn.execute("UPDATE settings SET notify_ipc=1 WHERE chat_id=?", (OWNER_ID,))
+        if "bot_filter" not in columns:
+            conn.execute("ALTER TABLE settings ADD COLUMN bot_filter TEXT NOT NULL DEFAULT 'all'")
+        if "previous_interval" not in columns:
+            conn.execute(
+                "ALTER TABLE settings ADD COLUMN previous_interval INTEGER NOT NULL DEFAULT 86400"
+            )
         today = datetime.now().replace(hour=21, minute=0, second=0).timestamp()
         for uid in ADMIN_IDS:
             interval = 86400 if uid == OWNER_ID else 0
             conn.execute(
-                "INSERT OR IGNORE INTO settings(chat_id,summary_interval,next_summary,notify_disconnect) VALUES(?,?,?,?)",
+                "INSERT OR IGNORE INTO settings(chat_id,summary_interval,next_summary,notify_disconnect,notify_ipc) VALUES(?,?,?,?,?)",
                 (
                     uid,
                     interval,
                     today if today + 60 > time.time() else today + 86400,
+                    int(uid == OWNER_ID),
                     int(uid == OWNER_ID),
                 ),
             )
@@ -155,3 +166,20 @@ def set_offline(value, message):
     with connection() as conn:
         conn.execute("INSERT OR REPLACE INTO metadata VALUES('offline',?)", (str(int(value)),))
         _event(conn, "ipc_down" if value else "ipc_up", message, "ASF")
+
+
+def change_setting(uid, option):
+    with connection() as conn:
+        if option in ("all", "farm", "paused"):
+            conn.execute("UPDATE settings SET bot_filter=? WHERE chat_id=?", (option, uid))
+        elif option in ("notify_ipc", "notify_disconnect", "compact"):
+            conn.execute(f"UPDATE settings SET {option}=1-{option} WHERE chat_id=?", (uid,))
+        elif option == "summary_interval":
+            conn.execute(
+                """UPDATE settings SET
+                previous_interval=CASE WHEN summary_interval>0 THEN summary_interval ELSE previous_interval END,
+                summary_interval=CASE WHEN summary_interval>0 THEN 0 ELSE previous_interval END,
+                next_summary=CASE WHEN next_summary<=? THEN ?+previous_interval ELSE next_summary END
+                WHERE chat_id=?""",
+                (time.time(), time.time(), uid),
+            )

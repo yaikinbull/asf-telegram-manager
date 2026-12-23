@@ -5,11 +5,11 @@ import time
 
 from config import ADMIN_IDS, OWNER_ID, START_TIME_FILE
 from database import db
-from formatting import b, c, it
+from formatting import b, c, escaped, it
 from keyboards.main_kb import dashboard_inline_keyboard
 from services.accounts import update_idle_config
 from services.asf_api import IPCError, Rejected, execute, fetch_bots
-from services.games import GAMES
+from services.fleet import select, status
 from services.storage import changes
 
 log = logging.getLogger("asf_manager")
@@ -17,60 +17,13 @@ log = logging.getLogger("asf_manager")
 
 def format_bots_status(chat_id=OWNER_ID, result=None):
     try:
-        compact = db.settings().get(chat_id, {}).get("compact")
+        options = db.settings()[chat_id]
         if result is None:
             result = fetch_bots()
-        if not result:
-            return "⚠️ " + b("Боты не найдены") + " в конфигурации ASF."
-        now_str = datetime.datetime.now().strftime("%H:%M:%S")
-        id_to_name = {v[1]: v[0] for v in GAMES.values() if v[1] != "0" and "," not in v[1]}
-        lines = ["📊 " + b("Статус ботов ASF") + " " + it(f"({now_str})") + "\n"]
-        for name, info in result.items():
-            sname = html.escape(name)
-            is_conn = info.get("IsConnectedAndLoggedOn", False)
-            cf = info.get("CardsFarmer", {})
-            now_farming = cf.get("NowFarming", False)
-            games_to_farm = cf.get("GamesToFarm", [])
-            cards_left = sum(g.get("CardsRemaining", 0) for g in games_to_farm) or cf.get(
-                "CardsRemaining", 0
-            )
-            current_games = cf.get("CurrentGamesFarming", [])
-            if compact:
-                lines.append(("🟢 " if is_conn else "🔴 ") + b(sname) + f" · 🃏 {cards_left}")
-                continue
-            if not is_conn:
-                lines.append("🔴 " + b(sname) + " — Не в сети (оффлайн / ждёт код)")
-                continue
-            if now_farming and current_games:
-                gnames = ", ".join(
-                    html.escape(g.get("GameName", str(g.get("AppID", "")))) for g in current_games
-                )
-                lines.append(
-                    "🟢 "
-                    + b(sname)
-                    + " — В сети\n├ 🃏 Режим: "
-                    + b("Фарм карточек")
-                    + " (осталось: "
-                    + b(cards_left)
-                    + ")\n└ 🎮 Играет в: "
-                    + it(gnames)
-                )
-            else:
-                idle_games = info.get("BotConfig", {}).get("GamesPlayedWhileIdle", [])
-                idle_str = (
-                    ", ".join(f"{id_to_name.get(str(x), str(x))}" for x in idle_games)
-                    if idle_games
-                    else "нет"
-                )
-                lines.append(
-                    "🟢 "
-                    + b(sname)
-                    + " — В сети\n├ ⏳ Режим: "
-                    + b("Ожидание / Накрутка часов")
-                    + "\n└ 🎯 Игры простоя: "
-                    + c(html.escape(idle_str))
-                )
-        return "\n\n".join(lines)
+        names, _, count = select(result, options["bot_filter"], 0)
+        return status(result, names, options["compact"]) + (
+            f"\nСтр. 1/{count} · 🔄 Статус ботов" if count > 1 else ""
+        )
     except IPCError as exc:
         return str(exc)
     except Exception:
@@ -90,12 +43,14 @@ def build_daily_summary(chat_id=OWNER_ID, result=None):
     timers_block = ""
     if goals:
         t_lines = [
-            f"• {html.escape(g['bot'])}: {html.escape(g['title'])} (осталось {max(0.0, (g['end_ts'] - time.time()) / 3600.0):.1f} ч.)"
-            for g in goals
+            f"• {escaped(g['bot'], 36)}: {escaped(g['title'], 42)} (осталось {max(0.0, (g['end_ts'] - time.time()) / 3600.0):.1f} ч.)"
+            for g in goals[:5]
             if "end_ts" in g
         ]
         if t_lines:
             timers_block = "\n\n⏱ " + b("Активные таймеры:") + "\n" + "\n".join(t_lines)
+        if len(goals) > 5:
+            timers_block += f"\n… ещё {len(goals) - 5}"
     return (
         "📈 "
         + b("Сводка работы")
@@ -234,7 +189,9 @@ def monitor_asf(bot, stop):
                     db.set_offline(False, message)
                     offline = False
                     log.info("ASF IPC restored")
-                    notify(bot, OWNER_ID, message)
+                    for uid, options in settings.items():
+                        if options["notify_ipc"]:
+                            notify(bot, uid, message)
                 retry = 15
                 track_accounts(bot, states, result, settings)
                 for uid in reports:
@@ -255,7 +212,9 @@ def monitor_asf(bot, stop):
                 except Exception:
                     log.error("Cannot persist IPC state")
                 log.warning("ASF IPC unavailable: %s", exc)
-                notify(bot, OWNER_ID, "🚨 " + str(exc))
+                for uid, options in settings.items():
+                    if options["notify_ipc"]:
+                        notify(bot, uid, "🚨 " + str(exc))
         except Exception as exc:
             log.error("Monitor tick failed (%s)", type(exc).__name__)
         stop.wait(delay)

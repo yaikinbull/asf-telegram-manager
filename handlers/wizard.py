@@ -1,4 +1,5 @@
 from handlers import bots, games
+from handlers.fleet import search_result
 from handlers.state import USER_WIZARD
 from keyboards.main_kb import main_keyboard
 
@@ -12,6 +13,8 @@ def process_wizard(bot, message):
     state = USER_WIZARD[chat_id]
     mode = state.get("mode", "add_bot")
 
+    if mode == "bot_search":
+        return search_result(bot, chat_id, text, state)
     if mode in ("game_goal", "game_search"):
         games.process_game(bot, chat_id, text, state, mode)
     else:

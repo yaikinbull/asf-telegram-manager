@@ -1,3 +1,5 @@
+from functools import lru_cache
+
 import requests
 
 GAMES = {
@@ -13,18 +15,21 @@ GAMES = {
 
 def search_steam_app(query):
     q = query.strip()
-    if q.isdigit():
+    if q.isascii() and q.isdigit() and len(q) <= 10:
         return q, f"AppID {q}"
     try:
-        host = "store.steampowered" + ".com"
-        r = requests.get(
-            f"https://{host}/api/storesearch/",
-            params={"term": q, "l": "english", "cc": "KZ"},
-            timeout=10,
-        )
-        items = r.json().get("items", [])
-        if items:
-            return str(items[0]["id"]), items[0]["name"]
-    except Exception:
-        pass
-    return None, None
+        return _lookup(q.casefold())
+    except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return None, None
+
+
+@lru_cache(maxsize=512)
+def _lookup(query):
+    response = requests.get(
+        "https://store.steampowered.com/api/storesearch/",
+        params={"term": query, "l": "english", "cc": "KZ"},
+        timeout=10,
+    )
+    response.raise_for_status()
+    item = response.json()["items"][0]
+    return str(int(item["id"])), str(item["name"])

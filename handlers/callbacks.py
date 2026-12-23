@@ -1,4 +1,6 @@
-from handlers import bots, dashboard, games, system
+from copy import copy
+
+from handlers import bots, dashboard, fleet, games, system
 from handlers.confirmation import STALE, resolve
 from handlers.state import TARGET_BOT
 from services.games import GAMES
@@ -6,6 +8,27 @@ from services.games import GAMES
 
 def handle_callbacks(bot, call):
     data = call.data or ""
+    if data in ("noop", "notifications") or data.startswith(
+        ("notify:", "filter:", "compact:", "page:", "search:")
+    ):
+        return fleet.route(bot, call)
+    if data.startswith("account:"):
+        _, action, token = data.split(":", 2)
+        name = fleet.resolve_name(token)
+        if not name:
+            return bot.answer_callback_query(call.id, STALE)
+        if action == "menu":
+            return fleet.menu(bot, call, name)
+        call = copy(call)
+        if action == "target":
+            data = "target_" + name
+        elif action in ("start", "stop"):
+            data = f"pwr_{action}_{name}"
+        elif action in ("Invisible", "Online"):
+            data = f"st_{name}_{action}"
+        else:
+            return bot.answer_callback_query(call.id, STALE)
+        call.data = data
     if data.startswith("confirm_"):
         resolve(bot, call)
         return

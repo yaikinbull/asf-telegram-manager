@@ -14,7 +14,7 @@ def main_keyboard():
     return kb
 
 
-def dashboard_inline_keyboard():
+def dashboard_inline_keyboard(include_search=True):
     ikb = types.InlineKeyboardMarkup(row_width=2)
     ikb.add(
         types.InlineKeyboardButton("🔄 Статус ботов", callback_data="view_status"),
@@ -22,7 +22,11 @@ def dashboard_inline_keyboard():
         types.InlineKeyboardButton("🎮 Выбрать игру", callback_data="select_target"),
         types.InlineKeyboardButton("🖥 Нагрузка сервера", callback_data="view_server"),
         types.InlineKeyboardButton("⚙️ Управление / Система", callback_data="view_sys"),
+        types.InlineKeyboardButton("⚙️ Настройки уведомлений", callback_data="notifications"),
+        types.InlineKeyboardButton("⏱ Активные таймеры", callback_data="page:timers:0"),
     )
+    if include_search:
+        ikb.row(types.InlineKeyboardButton("🔍 Поиск бота", callback_data="search:status"))
     return ikb
 
 

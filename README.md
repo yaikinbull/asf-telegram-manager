@@ -92,3 +92,18 @@ seconds (zero disables), next_summary is a Unix timestamp, notify_disconnect
 and compact are 0/1 flags. The first admin receives the daily report at
 21:00 server time by default. Logs go to stdout and BASE_DIR/logs/bot.log
 with three rotated files of 5 MiB each.
+
+## Fleet dashboard
+
+Use /status for totals across the entire farm and pages of ten accounts.
+The farming and paused/offline filters and compact view persist per admin.
+Pause counts use the pause flag reported by ASF, excluding offline accounts.
+Search uses a case-insensitive name or login fragment. Login matching
+requires SteamLogin in the IPC response or the local account JSON.
+Selecting All clears the search. Telegram buttons use short account keys.
+
+Notification settings control Steam disconnects/reconnections, ASF IPC
+outages/recovery and scheduled reports separately. Turning reports back on
+restores the previous interval. Schema changes are applied at startup.
+Steam Store searches cache up to 512 successful results in memory.
+Numeric AppIDs bypass the lookup. No new environment variables are required.

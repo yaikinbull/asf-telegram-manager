@@ -2,15 +2,17 @@ import html
 import os
 
 from config import ASF_CONFIG_DIR
-from formatting import b, c
+from formatting import b, c, escaped
+from handlers import fleet
 from handlers.common import safe_edit
 from handlers.state import USER_WIZARD
 from keyboards.bots_kb import (
-    bot_power_keyboard,
-    stealth_inline_keyboard,
+    account_keyboard,
+    key,
     twofa_inline_keyboard,
 )
 from keyboards.main_kb import main_keyboard
+from keyboards.system_kb import sys_inline_keyboard
 from services.accounts import get_master_steamid
 from services.asf_api import send_asf_command
 from services.storage import changes, write_json
@@ -19,28 +21,31 @@ from services.storage import changes, write_json
 def power_menu(bot, call):
     chat_id, msg_id = call.message.chat.id, call.message.message_id
     bot.answer_callback_query(call.id)
-    safe_edit(bot, chat_id, msg_id, "🔌 " + b("Управление ботами:"), bot_power_keyboard())
+    fleet.show(bot, chat_id, msg_id, "power", query="")
 
 
 def power(bot, call):
     chat_id, msg_id = call.message.chat.id, call.message.message_id
     data = call.data
     _, act, target_b = data.split("_", 2)
-    bot.answer_callback_query(call.id, f"{act} {target_b}...")
+    bot.answer_callback_query(call.id, f"{act} {target_b}..."[:190])
     res = send_asf_command(f"{act} {target_b}")
     safe_edit(
         bot,
         chat_id,
         msg_id,
-        "🔌 " + b(f"{act.upper()} [{html.escape(target_b)}]:") + "\n" + c(res),
-        bot_power_keyboard(),
+        "🔌 "
+        + b(f"{act.upper()} [{html.escape(target_b)}]:")
+        + "\n"
+        + c(escaped(html.unescape(res), 3200)),
+        account_keyboard(key(target_b)) if target_b != "ASF" else sys_inline_keyboard(),
     )
 
 
 def stealth_menu(bot, call):
     chat_id, msg_id = call.message.chat.id, call.message.message_id
     bot.answer_callback_query(call.id)
-    safe_edit(bot, chat_id, msg_id, "👻 " + b("Невидимка / Сеть:"), stealth_inline_keyboard())
+    fleet.show(bot, chat_id, msg_id, "stealth", query="")
 
 
 def stealth(bot, call):
@@ -48,28 +53,24 @@ def stealth(bot, call):
     data = call.data
     target_b, mode = data[3:].rsplit("_", 1)
     label = "Невидимка" if mode == "Invisible" else "В сети"
-    bot.answer_callback_query(call.id, f"{target_b}: {label}")
+    bot.answer_callback_query(call.id, f"{target_b}: {label}"[:190])
     res = send_asf_command(f"status {target_b} {mode}")
     safe_edit(
         bot,
         chat_id,
         msg_id,
-        "👻 " + b(f"Статус [{html.escape(target_b)}] → {label}:") + "\n" + c(res),
-        stealth_inline_keyboard(),
+        "👻 "
+        + b(f"Статус [{html.escape(target_b)}] → {label}:")
+        + "\n"
+        + c(escaped(html.unescape(res), 3200)),
+        account_keyboard(key(target_b)) if target_b != "ASF" else sys_inline_keyboard(),
     )
 
 
 def refresh_codes(bot, call):
     chat_id, msg_id = call.message.chat.id, call.message.message_id
     bot.answer_callback_query(call.id, "Получаю код...")
-    res = send_asf_command("2fa ASF")
-    safe_edit(
-        bot,
-        chat_id,
-        msg_id,
-        "🔐 " + b("Коды Steam Guard:") + "\n" + c(res),
-        twofa_inline_keyboard(),
-    )
+    fleet.codes(bot, chat_id, msg_id)
 
 
 def confirm_trades(bot, call):
@@ -77,7 +78,11 @@ def confirm_trades(bot, call):
     bot.answer_callback_query(call.id, "Подтверждаю...")
     res = send_asf_command("2faok ASF")
     safe_edit(
-        bot, chat_id, msg_id, "✅ " + b("Подтверждение:") + "\n" + c(res), twofa_inline_keyboard()
+        bot,
+        chat_id,
+        msg_id,
+        "✅ " + b("Подтверждение:") + "\n" + c(escaped(html.unescape(res), 3200)),
+        twofa_inline_keyboard(),
     )
 
 

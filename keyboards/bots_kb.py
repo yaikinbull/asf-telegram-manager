@@ -1,51 +1,111 @@
+from hashlib import sha256
+
 from telebot import types
 
-from services.accounts import get_bot_names
+from keyboards.main_kb import dashboard_inline_keyboard
 
 
-def target_bot_keyboard():
-    ikb = types.InlineKeyboardMarkup(row_width=2)
-    ikb.add(types.InlineKeyboardButton("👥 Все боты (ASF)", callback_data="target_ASF"))
-    for name in get_bot_names():
-        ikb.add(types.InlineKeyboardButton(f"🤖 {name}", callback_data=f"target_{name}"))
-    ikb.add(types.InlineKeyboardButton("⬅️ Назад в панель", callback_data="view_status"))
-    return ikb
+def button(text, data):
+    return types.InlineKeyboardButton(text, callback_data=data)
 
 
-def bot_power_keyboard():
-    ikb = types.InlineKeyboardMarkup(row_width=2)
-    ikb.add(
-        types.InlineKeyboardButton("▶️ Старт ВСЕХ", callback_data="pwr_start_ASF"),
-        types.InlineKeyboardButton("⏹ Стоп ВСЕХ", callback_data="pwr_stop_ASF"),
+def key(name):
+    return sha256(name.encode()).hexdigest()[:20]
+
+
+def navigate(kb, mode, page, total):
+    kb.row(
+        button("⬅️ Назад", f"page:{mode}:{page - 1}" if page else "noop"),
+        button(f"Стр. {page + 1}/{total}", "noop"),
+        button("Вперёд ➡️", f"page:{mode}:{page + 1}" if page + 1 < total else "noop"),
     )
-    for name in get_bot_names():
-        ikb.add(
-            types.InlineKeyboardButton(f"▶️ {name}", callback_data=f"pwr_start_{name}"),
-            types.InlineKeyboardButton(f"⏹ {name}", callback_data=f"pwr_stop_{name}"),
+
+
+def fleet_keyboard(mode, names, page, total, options):
+    kb = types.InlineKeyboardMarkup(row_width=2)
+    if mode == "target":
+        kb.row(button("👥 Все боты (ASF)", "target_ASF"))
+    if mode == "power":
+        kb.row(button("▶️ Старт ВСЕХ", "pwr_start_ASF"), button("⏹ Стоп ВСЕХ", "pwr_stop_ASF"))
+    if mode == "stealth":
+        kb.row(
+            button("👻 Невидимка (ВСЕ)", "st_ASF_Invisible"),
+            button("🟢 В сети (ВСЕ)", "st_ASF_Online"),
         )
-    ikb.add(types.InlineKeyboardButton("⬅️ Назад", callback_data="view_sys"))
-    return ikb
-
-
-def stealth_inline_keyboard():
-    ikb = types.InlineKeyboardMarkup(row_width=2)
-    ikb.add(
-        types.InlineKeyboardButton("👻 Невидимка (ВСЕ)", callback_data="st_ASF_Invisible"),
-        types.InlineKeyboardButton("🟢 В сети (ВСЕ)", callback_data="st_ASF_Online"),
-    )
-    for name in get_bot_names():
-        ikb.add(
-            types.InlineKeyboardButton(f"👻 {name}", callback_data=f"st_{name}_Invisible"),
-            types.InlineKeyboardButton(f"🟢 {name}", callback_data=f"st_{name}_Online"),
+    for name in names:
+        ident = key(name)
+        label = name[:40]
+        if mode == "power":
+            kb.row(
+                button("▶️ " + label, "account:start:" + ident),
+                button("⏹ " + label, "account:stop:" + ident),
+            )
+        elif mode == "stealth":
+            kb.row(
+                button("👻 " + label, "account:Invisible:" + ident),
+                button("🟢 " + label, "account:Online:" + ident),
+            )
+        elif mode == "target":
+            kb.row(button("🤖 " + label, "account:target:" + ident))
+        else:
+            kb.row(button("🤖 " + label, "account:menu:" + ident))
+    navigate(kb, mode, page, total)
+    kb.row(
+        *(
+            button(
+                ("✓ " if options["bot_filter"] == value else "") + text, f"filter:{mode}:{value}"
+            )
+            for value, text in (("all", "Все"), ("farm", "Фармят"), ("paused", "Пауза / Оффлайн"))
         )
-    ikb.add(types.InlineKeyboardButton("⬅️ Назад", callback_data="view_sys"))
-    return ikb
-
-
-def twofa_inline_keyboard():
-    ikb = types.InlineKeyboardMarkup(row_width=2)
-    ikb.add(
-        types.InlineKeyboardButton("🔄 Новый код", callback_data="2fa_refresh"),
-        types.InlineKeyboardButton("✅ Принять трейды", callback_data="2fa_ok"),
     )
-    return ikb
+    kb.row(
+        button("🔍 Поиск бота", "search:" + mode),
+        button(
+            "Подробный вид" if options["compact"] else "Компактный вид", f"compact:{mode}:{page}"
+        ),
+    )
+    if mode == "status":
+        for row in dashboard_inline_keyboard(include_search=False).keyboard:
+            kb.row(*row)
+    else:
+        kb.row(button("⬅️ Назад в панель", "view_status"))
+        if mode in ("power", "stealth"):
+            kb.row(button("⬅️ Назад", "view_sys"))
+    return kb
+
+
+def account_keyboard(ident):
+    kb = types.InlineKeyboardMarkup(row_width=2)
+    kb.add(
+        *(
+            button(text, f"account:{action}:{ident}")
+            for action, text in (
+                ("start", "▶️ Старт"),
+                ("stop", "⏹ Стоп"),
+                ("Invisible", "👻 Невидимка"),
+                ("Online", "🟢 В сети"),
+                ("target", "🎮 Выбрать игру"),
+            )
+        )
+    )
+    kb.row(button("⬅️ Назад", "view_status"))
+    return kb
+
+
+def twofa_inline_keyboard(page=0, total=1):
+    kb = types.InlineKeyboardMarkup()
+    navigate(kb, "codes", page, total)
+    kb.row(button("🔄 Новый код", f"page:codes:{page}"), button("✅ Принять трейды", "2fa_ok"))
+    return kb
+
+
+def notification_keyboard(options):
+    kb = types.InlineKeyboardMarkup()
+    for field, text in (
+        ("notify_disconnect", "Вылет аккаунтов"),
+        ("notify_ipc", "Связь с ASF"),
+        ("summary_interval", "Авто-сводка"),
+    ):
+        kb.row(button(("✅ " if options[field] else "❌ ") + text, "notify:" + field))
+    kb.row(button("⬅️ Назад", "view_status"))
+    return kb

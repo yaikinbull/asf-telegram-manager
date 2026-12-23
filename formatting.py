@@ -8,3 +8,21 @@ def c(s):
 
 def it(s):
     return "\x3ci\x3e" + str(s) + "\x3c/i\x3e"
+
+
+def escaped(value, limit):
+    """Truncate plain text before escaping. Budget includes HTML entities."""
+    import html
+
+    text = str(value)
+    if len(html.escape(text[: limit + 1])) <= limit:
+        return html.escape(text)
+    parts = []
+    remaining = limit - 1
+    for char in text:
+        encoded = html.escape(char)
+        if len(encoded) > remaining:
+            break
+        parts.append(encoded)
+        remaining -= len(encoded)
+    return "".join(parts) + "…"

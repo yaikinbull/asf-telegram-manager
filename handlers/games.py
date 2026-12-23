@@ -4,11 +4,11 @@ import math
 import time
 
 from database import db
-from formatting import b, c
+from formatting import b, c, escaped
+from handlers import fleet
 from handlers.common import safe_edit
 from handlers.confirmation import ask
 from handlers.state import TARGET_BOT, USER_WIZARD
-from keyboards.bots_kb import target_bot_keyboard
 from keyboards.games_kb import games_inline_keyboard
 from keyboards.main_kb import cancel_wizard_keyboard, main_keyboard
 from services.accounts import get_bot_names, update_idle_config
@@ -19,7 +19,7 @@ from services.games import GAMES, search_steam_app
 def select_target(bot, call):
     chat_id, msg_id = call.message.chat.id, call.message.message_id
     bot.answer_callback_query(call.id)
-    safe_edit(bot, chat_id, msg_id, "👤 " + b("Выберите аккаунт:"), target_bot_keyboard())
+    fleet.show(bot, chat_id, msg_id, "target", query="")
 
 
 def set_target(bot, call):
@@ -30,7 +30,7 @@ def set_target(bot, call):
         bot.answer_callback_query(call.id, "Аккаунт недоступен")
         return
     TARGET_BOT[chat_id, msg_id] = t_bot
-    bot.answer_callback_query(call.id, f"Выбрано: {t_bot}")
+    bot.answer_callback_query(call.id, f"Выбрано: {t_bot}"[:190])
     safe_edit(
         bot,
         chat_id,
@@ -80,7 +80,12 @@ def play_game(bot, call):
                 bot,
                 chat_id,
                 msg_id,
-                "🎮 " + b(html.escape(title)) + " [" + c(html.escape(t_bot)) + "]\n" + c(res),
+                "🎮 "
+                + b(html.escape(title))
+                + " ["
+                + c(html.escape(t_bot))
+                + "]\n"
+                + c(escaped(html.unescape(res), 3000)),
                 games_inline_keyboard(),
             )
 
@@ -172,9 +177,9 @@ def process_game(bot, chat_id, text, state, mode):
             aid, title = search_steam_app(q)
             if aid:
                 found_ids.append(aid)
-                found_names.append(f"• {html.escape(title)} ({c(aid)})")
+                found_names.append(f"• {escaped(title, 56)} ({c(aid)})")
             else:
-                not_found.append(html.escape(q))
+                not_found.append(escaped(q, 56))
         USER_WIZARD.pop(chat_id, None)
         if not found_ids:
             bot.send_message(
@@ -197,9 +202,14 @@ def process_game(bot, chat_id, text, state, mode):
             )
             if not_found:
                 msg += "\n\n⚠️ Не найдены: " + ", ".join(not_found)
-            msg += "\n\n" + c(res)
+            msg += "\n\n" + c(escaped(html.unescape(res), max(100, 4000 - len(msg))))
             bot.send_message(chat_id, msg, reply_markup=main_keyboard())
             return
 
-        ask(bot, chat_id, f"Заменить Idle для {html.escape(t_bot)} на {ids_csv}?", apply_game)
+        ask(
+            bot,
+            chat_id,
+            f"Заменить Idle для {escaped(t_bot, 200)}?\n" + "\n".join(found_names),
+            apply_game,
+        )
         return
