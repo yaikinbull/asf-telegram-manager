@@ -1,0 +1,10 @@
+[Unit]
+Description=Check ASF Telegram Manager for updates every minute
+
+[Timer]
+OnActiveSec=15s
+OnUnitInactiveSec=60s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

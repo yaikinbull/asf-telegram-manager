@@ -1,0 +1,11 @@
+[Unit]
+Description=Update ASF Telegram Manager from GitHub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=GIT_TERMINAL_PROMPT=0
+UMask=0077
+TimeoutStartSec=15min
+ExecStart=/usr/bin/python3 /usr/local/lib/asf-tg-update.py

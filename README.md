@@ -36,3 +36,29 @@ Edit `.env` next to `config.py`. Set `BOT_TOKEN`, `ADMIN_IDS` (one numeric Teleg
 Run `./venv/bin/python main.py`. The original `bot.py` entry point also works.
 
 Existing installations can keep using `BASE_DIR/secrets.json` with `TG_TOKEN`, `OWNER_ID` and `ASF_PASS` if none of the three credential variables are defined. Skip copying the template in that case.
+
+## Optional systemd updater
+
+For an active asf-tg.service using /root/asf-tg/venv/bin/python and legacy
+secrets.json or .env, run `bash deploy/install.sh` as root. The timer checks
+codex/modular-bot every minute and deploys the latest commit. Restrict write
+access to this branch. Its code and dependencies execute as root.
+GitHub read access must work non-interactively for the service.
+
+Releases and their venvs live under /var/lib/asf-tg-update. The original
+installation stays in place. A systemd drop-in selects the active release.
+The updater checks imports and 12 seconds of process stability, not Telegram
+connectivity. A failed startup restores the previous ExecStart and skips that
+revision. Inspect `journalctl -u asf-tg-update.service` for details.
+
+To return to the original installation, stop updates and move only the managed
+override out of the systemd directory:
+
+```bash
+systemctl disable --now asf-tg-update.timer
+# Wait for any running update to finish before proceeding.
+systemctl is-active asf-tg-update.service
+mv /etc/systemd/system/asf-tg.service.d/90-auto-update.conf /var/lib/asf-tg-update/disabled.conf
+systemctl daemon-reload
+systemctl restart asf-tg.service
+```
