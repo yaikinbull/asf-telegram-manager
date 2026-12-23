@@ -28,15 +28,16 @@ def _credentials():
     if not any(key in os.environ for key in keys) and legacy.is_file():
         with legacy.open(encoding="utf-8") as file:
             data = json.load(file)
-        return data["TG_TOKEN"], int(data["OWNER_ID"]), data["ASF_PASS"]
+        return data["TG_TOKEN"], (int(data["OWNER_ID"]),), data["ASF_PASS"]
 
     missing = [key for key in keys if not os.getenv(key, "").strip()]
     if missing:
         raise ValueError("Missing required settings: " + ", ".join(missing))
-    owner = os.environ["ADMIN_IDS"].strip()
-    if not owner.isdecimal() or int(owner) == 0:
-        raise ValueError("ADMIN_IDS must contain a single positive Telegram user ID")
-    return os.environ["BOT_TOKEN"], int(owner), os.environ["ASF_IPC_PASSWORD"]
+    ids = [part.strip() for part in os.environ["ADMIN_IDS"].split(",")]
+    if not all(item.isdecimal() and int(item) > 0 for item in ids):
+        raise ValueError("ADMIN_IDS must contain positive Telegram IDs separated by commas")
+    return os.environ["BOT_TOKEN"], tuple(map(int, ids)), os.environ["ASF_IPC_PASSWORD"]
 
 
-BOT_TOKEN, OWNER_ID, ASF_IPC_PASSWORD = _credentials()
+BOT_TOKEN, ADMIN_IDS, ASF_IPC_PASSWORD = _credentials()
+OWNER_ID = ADMIN_IDS[0]

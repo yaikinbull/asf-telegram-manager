@@ -1,16 +1,17 @@
 import datetime
 import html
+import math
 import time
 
-from config import OWNER_ID
 from formatting import b, c
 from handlers.common import safe_edit
+from handlers.confirmation import ask
 from handlers.state import TARGET_BOT, USER_WIZARD
 from keyboards.bots_kb import target_bot_keyboard
 from keyboards.games_kb import games_inline_keyboard
 from keyboards.main_kb import cancel_wizard_keyboard, main_keyboard
-from services.accounts import update_idle_config
-from services.asf_api import send_asf_command
+from services.accounts import get_bot_names, update_idle_config
+from services.asf_api import execute
 from services.games import GAMES, search_steam_app
 from services.monitor import load_goals, save_goals
 
@@ -24,8 +25,11 @@ def select_target(bot, call):
 def set_target(bot, call):
     chat_id, msg_id = call.message.chat.id, call.message.message_id
     data = call.data
-    t_bot = data.replace("target_", "")
-    TARGET_BOT[OWNER_ID] = t_bot
+    t_bot = data.removeprefix("target_")
+    if t_bot != "ASF" and t_bot not in get_bot_names():
+        bot.answer_callback_query(call.id, "Аккаунт недоступен")
+        return
+    TARGET_BOT[chat_id, msg_id] = t_bot
     bot.answer_callback_query(call.id, f"Выбрано: {t_bot}")
     safe_edit(
         bot,
@@ -39,8 +43,8 @@ def set_target(bot, call):
 def search_game(bot, call):
     chat_id = call.message.chat.id
     bot.answer_callback_query(call.id)
-    t_bot = TARGET_BOT.get(OWNER_ID, "ASF")
-    USER_WIZARD[OWNER_ID] = {"mode": "game_search", "target": t_bot}
+    t_bot = TARGET_BOT[chat_id, call.message.message_id]
+    USER_WIZARD[chat_id] = {"mode": "game_search", "target": t_bot}
     bot.send_message(
         chat_id,
         "🔍 Напишите игры " + b("через запятую") + " (например: " + c("Rust, Portal 2") + "):",
@@ -51,8 +55,8 @@ def search_game(bot, call):
 def set_goal(bot, call):
     chat_id = call.message.chat.id
     bot.answer_callback_query(call.id)
-    t_bot = TARGET_BOT.get(OWNER_ID, "ASF")
-    USER_WIZARD[OWNER_ID] = {"mode": "game_goal", "step": "game", "target": t_bot}
+    t_bot = TARGET_BOT[chat_id, call.message.message_id]
+    USER_WIZARD[chat_id] = {"mode": "game_goal", "step": "game", "target": t_bot}
     bot.send_message(
         chat_id,
         "⏱ Шаг 1/2: Напишите " + b("игру или AppID") + " для " + c(html.escape(t_bot)) + ":",
@@ -66,17 +70,27 @@ def play_game(bot, call):
     key = data.replace("game_", "")
     if key in GAMES:
         title, app_id = GAMES[key]
-        t_bot = TARGET_BOT.get(OWNER_ID, "ASF")
-        bot.answer_callback_query(call.id, f"Запускаю: {title}...")
-        update_idle_config(t_bot, app_id, mode="set")
-        res = send_asf_command(f"play {t_bot} {app_id}")
-        safe_edit(
+        t_bot = TARGET_BOT[chat_id, call.message.message_id]
+        bot.answer_callback_query(call.id, "Требуется подтверждение")
+
+        def apply_game():
+            res = execute(f"play {t_bot} {app_id}")
+            update_idle_config(t_bot, app_id, mode="set")
+            safe_edit(
+                bot,
+                chat_id,
+                msg_id,
+                "🎮 " + b(html.escape(title)) + " [" + c(html.escape(t_bot)) + "]\n" + c(res),
+                games_inline_keyboard(),
+            )
+
+        ask(
             bot,
             chat_id,
-            msg_id,
-            "🎮 " + b(html.escape(title)) + " [" + c(html.escape(t_bot)) + "]\n" + c(res),
-            games_inline_keyboard(),
+            f"Изменить Idle для {html.escape(t_bot)} — {html.escape(title)}?",
+            apply_game,
         )
+        return
 
 
 def process_game(bot, chat_id, text, state, mode):
@@ -108,7 +122,7 @@ def process_game(bot, chat_id, text, state, mode):
             raw_v = text.strip().replace(",", ".").lstrip("+")
             try:
                 hrs = float(raw_v)
-                if hrs <= 0:
+                if not math.isfinite(hrs) or hrs <= 0:
                     raise ValueError()
             except ValueError:
                 bot.send_message(
@@ -117,28 +131,40 @@ def process_game(bot, chat_id, text, state, mode):
                 )
                 return
             t_bot, aid, title = state.get("target", "ASF"), state["app_id"], state["title"]
-            end_ts = time.time() + hrs * 3600.0
-            goals = [
-                g for g in load_goals() if not (g["bot"] == t_bot and str(g["app_id"]) == str(aid))
-            ]
-            goals.append({"bot": t_bot, "app_id": aid, "title": title, "end_ts": end_ts})
-            save_goals(goals)
-            USER_WIZARD.pop(OWNER_ID, None)
-            update_idle_config(t_bot, aid, mode="set")
-            send_asf_command(f"play {t_bot} {aid}")
-            end_dt = datetime.datetime.fromtimestamp(end_ts).strftime("%d.%m %H:%M")
-            bot.send_message(
+            USER_WIZARD.pop(chat_id, None)
+
+            def apply_game():
+                end_ts = time.time() + hrs * 3600.0
+                end_dt = datetime.datetime.fromtimestamp(end_ts).strftime("%d.%m %H:%M")
+                goals = [
+                    g
+                    for g in load_goals()
+                    if not (g["bot"] == t_bot and str(g["app_id"]) == str(aid))
+                ]
+                goals.append({"bot": t_bot, "app_id": aid, "title": title, "end_ts": end_ts})
+                execute(f"play {t_bot} {aid}")
+                update_idle_config(t_bot, aid, mode="set")
+                save_goals(goals)
+                bot.send_message(
+                    chat_id,
+                    "⏱ "
+                    + b("Таймер установлен!")
+                    + "\n👤 Аккаунт: "
+                    + c(html.escape(t_bot))
+                    + "\n🎮 Игра: "
+                    + b(html.escape(title))
+                    + f" ({c(aid)})\n⏳ Остановка через: "
+                    + b(f"{hrs:g} ч.")
+                    + f" ({c(end_dt)})\n\nИгра запущена. По истечении времени я остановлю её и уберу из Idle.",
+                    reply_markup=main_keyboard(),
+                )
+                return
+
+            ask(
+                bot,
                 chat_id,
-                "⏱ "
-                + b("Таймер установлен!")
-                + "\n👤 Аккаунт: "
-                + c(html.escape(t_bot))
-                + "\n🎮 Игра: "
-                + b(html.escape(title))
-                + f" ({c(aid)})\n⏳ Остановка через: "
-                + b(f"{hrs:g} ч.")
-                + f" ({c(end_dt)})\n\nИгра запущена. По истечении времени я остановлю её и уберу из Idle.",
-                reply_markup=main_keyboard(),
+                f"Изменить Idle для {html.escape(t_bot)}, запустить {html.escape(title)} и убрать через {hrs:g} ч.?",
+                apply_game,
             )
             return
     if mode == "game_search":
@@ -153,7 +179,7 @@ def process_game(bot, chat_id, text, state, mode):
                 found_names.append(f"• {html.escape(title)} ({c(aid)})")
             else:
                 not_found.append(html.escape(q))
-        USER_WIZARD.pop(OWNER_ID, None)
+        USER_WIZARD.pop(chat_id, None)
         if not found_ids:
             bot.send_message(
                 chat_id,
@@ -162,17 +188,22 @@ def process_game(bot, chat_id, text, state, mode):
             )
             return
         ids_csv = ",".join(found_ids)
-        update_idle_config(t_bot, ids_csv, mode="set")
-        res = send_asf_command(f"play {t_bot} {ids_csv}")
-        msg = (
-            "🎮 "
-            + b("Запущено и сохранено в Idle для ")
-            + c(html.escape(t_bot))
-            + ":\n"
-            + "\n".join(found_names)
-        )
-        if not_found:
-            msg += "\n\n⚠️ Не найдены: " + ", ".join(not_found)
-        msg += "\n\n" + c(res)
-        bot.send_message(chat_id, msg, reply_markup=main_keyboard())
+
+        def apply_game():
+            res = execute(f"play {t_bot} {ids_csv}")
+            update_idle_config(t_bot, ids_csv, mode="set")
+            msg = (
+                "🎮 "
+                + b("Запущено и сохранено в Idle для ")
+                + c(html.escape(t_bot))
+                + ":\n"
+                + "\n".join(found_names)
+            )
+            if not_found:
+                msg += "\n\n⚠️ Не найдены: " + ", ".join(not_found)
+            msg += "\n\n" + c(res)
+            bot.send_message(chat_id, msg, reply_markup=main_keyboard())
+            return
+
+        ask(bot, chat_id, f"Заменить Idle для {html.escape(t_bot)} на {ids_csv}?", apply_game)
         return

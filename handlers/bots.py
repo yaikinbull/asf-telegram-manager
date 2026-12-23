@@ -1,8 +1,7 @@
 import html
-import json
 import os
 
-from config import ASF_CONFIG_DIR, OWNER_ID
+from config import ASF_CONFIG_DIR
 from formatting import b, c
 from handlers.common import safe_edit
 from handlers.state import USER_WIZARD
@@ -14,6 +13,7 @@ from keyboards.bots_kb import (
 from keyboards.main_kb import main_keyboard
 from services.accounts import get_master_steamid
 from services.asf_api import send_asf_command
+from services.storage import changes, write_json
 
 
 def power_menu(bot, call):
@@ -46,7 +46,7 @@ def stealth_menu(bot, call):
 def stealth(bot, call):
     chat_id, msg_id = call.message.chat.id, call.message.message_id
     data = call.data
-    _, target_b, mode = data.split("_", 2)
+    target_b, mode = data[3:].rsplit("_", 1)
     label = "Невидимка" if mode == "Invisible" else "В сети"
     bot.answer_callback_query(call.id, f"{target_b}: {label}")
     res = send_asf_command(f"status {target_b} {mode}")
@@ -134,9 +134,9 @@ def process_account(bot, message, chat_id, text, state):
         master_id = get_master_steamid()
         if master_id:
             cfg["SteamUserPermissions"] = {master_id: 3}
-        with open(os.path.join(ASF_CONFIG_DIR, f"{bname}.json"), "w", encoding="utf-8") as f:
-            json.dump(cfg, f, indent=2, ensure_ascii=False)
-        USER_WIZARD.pop(OWNER_ID, None)
+        with changes:
+            write_json(os.path.join(ASF_CONFIG_DIR, f"{bname}.json"), cfg, create=True)
+        USER_WIZARD.pop(chat_id, None)
         bot.send_message(
             chat_id,
             "✅ "

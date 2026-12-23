@@ -2,6 +2,7 @@ import json
 import os
 
 from config import ASF_CONFIG_DIR
+from services.storage import write_json
 
 
 def get_bot_names():
@@ -16,6 +17,7 @@ def get_bot_names():
 
 def update_idle_config(bot_name, app_ids_str, mode="set"):
     targets = get_bot_names() if bot_name == "ASF" else [bot_name]
+    known = set(get_bot_names())
     new_ids = [
         int(x.strip())
         for x in str(app_ids_str).split(",")
@@ -23,20 +25,16 @@ def update_idle_config(bot_name, app_ids_str, mode="set"):
     ]
     for name in targets:
         cfg_path = os.path.join(ASF_CONFIG_DIR, f"{name}.json")
-        if not os.path.exists(cfg_path):
-            continue
-        try:
-            with open(cfg_path, "r", encoding="utf-8") as f:
-                cfg = json.load(f)
-            if mode == "set":
-                cfg["GamesPlayedWhileIdle"] = new_ids
-            elif mode == "remove":
-                current = cfg.get("GamesPlayedWhileIdle", [])
-                cfg["GamesPlayedWhileIdle"] = [x for x in current if x not in new_ids]
-            with open(cfg_path, "w", encoding="utf-8") as f:
-                json.dump(cfg, f, indent=2, ensure_ascii=False)
-        except Exception:
-            pass
+        if name not in known or os.path.islink(cfg_path):
+            raise ValueError("Invalid account")
+        with open(cfg_path, "r", encoding="utf-8") as f:
+            cfg = json.load(f)
+        if mode == "set":
+            cfg["GamesPlayedWhileIdle"] = new_ids
+        elif mode == "remove":
+            current = cfg.get("GamesPlayedWhileIdle", [])
+            cfg["GamesPlayedWhileIdle"] = [x for x in current if x not in new_ids]
+        write_json(cfg_path, cfg)
 
 
 def get_master_steamid():

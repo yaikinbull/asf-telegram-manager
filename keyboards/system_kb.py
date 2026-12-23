@@ -16,7 +16,7 @@ def sys_inline_keyboard():
 def confirm_keyboard(action_key):
     ikb = types.InlineKeyboardMarkup(row_width=2)
     ikb.add(
-        types.InlineKeyboardButton("✅ Да, выполнить", callback_data=f"confirm_{action_key}"),
+        types.InlineKeyboardButton("✅ Да, подтверждаю", callback_data=f"confirm_{action_key}"),
         types.InlineKeyboardButton("❌ Отмена", callback_data="confirm_cancel"),
     )
     return ikb

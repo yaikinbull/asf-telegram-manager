@@ -26,7 +26,7 @@ python3 -m venv venv
 cp -n .env.example .env
 ```
 
-Edit `.env` next to `config.py`. Set `BOT_TOKEN`, `ADMIN_IDS` (one numeric Telegram owner ID), and `ASF_IPC_PASSWORD`. Exported environment variables override the file.
+Edit `.env` next to `config.py`. Set `BOT_TOKEN`, `ADMIN_IDS` (comma-separated Telegram IDs, first receives reports), and `ASF_IPC_PASSWORD`. Exported environment variables override the file.
 
 - `ASF_IPC_URL` is the IPC base URL without `/Api` (default `http://127.0.0.1:1242`).
 - `ASF_CONFIG_DIR` points to the ASF configuration directory (default `/root/asf/config`).
@@ -62,3 +62,14 @@ mv /etc/systemd/system/asf-tg.service.d/90-auto-update.conf /var/lib/asf-tg-upda
 systemctl daemon-reload
 systemctl restart asf-tg.service
 ```
+
+## Access and confirmation
+
+Use a private chat. Each ADMIN_IDS entry has full administrative rights.
+Confirmations belong to one administrator and message, expire after five minutes
+and are consumed once. A new prompt replaces the previous one. Timer approval
+includes the scheduled removal from Idle. Existing timers continue to run.
+Keep the backup chat private. The ZIP contains sensitive files and the copy
+delivered to Telegram remains there after local cleanup.
+
+Run offline tests with `python -m unittest discover -s tests` (Python 3.12).

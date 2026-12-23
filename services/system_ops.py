@@ -1,8 +1,10 @@
 import datetime
 import html
 import os
-import shutil
 import subprocess
+import tempfile
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from config import ASF_CONFIG_DIR, BACKUP_DIR
 from formatting import b, c, it
@@ -46,25 +48,39 @@ def get_server_stats():
             + " "
             + c(html.escape(disk))
         )
-    except Exception as e:
-        return "❌ Не удалось получить данные сервера: " + html.escape(str(e))
+    except Exception:
+        return "❌ Не удалось получить данные сервера: " + "ошибка системы"
 
 
 def send_config_backup(bot, chat_id):
     bot.send_chat_action(chat_id, "upload_document")
     try:
         timestamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M")
-        archive_base = os.path.join(BACKUP_DIR, f"asf_config_backup_{timestamp}")
-        zip_path = shutil.make_archive(archive_base, "zip", ASF_CONFIG_DIR)
-        with open(zip_path, "rb") as f:
-            bot.send_document(
-                chat_id,
-                f,
-                caption="📦 " + b("Резервная копия конфигов ASF") + "\n🕒 Дата: " + c(timestamp),
-            )
-        os.remove(zip_path)
-    except Exception as e:
-        bot.send_message(chat_id, "❌ Ошибка при создании бэкапа: " + c(html.escape(str(e))))
+        with tempfile.TemporaryDirectory(dir=BACKUP_DIR) as directory:
+            archive = Path(directory) / f"asf_config_backup_{timestamp}.zip"
+            root = Path(ASF_CONFIG_DIR)
+            if not root.is_dir():
+                raise FileNotFoundError
+            try:
+                with archive.open("x+b") as stream:
+                    os.fchmod(stream.fileno(), 0o600)
+                    with ZipFile(stream, "w", ZIP_DEFLATED) as out:
+                        for path in root.rglob("*"):
+                            if not path.is_symlink() and path.is_file():
+                                out.write(path, path.relative_to(root))
+                    stream.seek(0)
+                    bot.send_document(
+                        chat_id,
+                        stream,
+                        caption="📦 "
+                        + b("Резервная копия конфигов ASF")
+                        + "\n🕒 Дата: "
+                        + c(timestamp),
+                    )
+            finally:
+                archive.unlink(missing_ok=True)
+    except Exception:
+        bot.send_message(chat_id, "❌ Ошибка при создании или отправке бэкапа.")
 
 
 def restart_asf():
