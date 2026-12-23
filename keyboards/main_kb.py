@@ -1,36 +1,47 @@
 from telebot import types
 
 
-def main_keyboard():
-    kb = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
-    kb.add(
-        types.KeyboardButton("📊 Панель управления"),
-        types.KeyboardButton("🔐 Код 2FA"),
-        types.KeyboardButton("⏸ Пауза фарма"),
-        types.KeyboardButton("▶️ Возобновить фарм"),
-        types.KeyboardButton("➕ Добавить бота"),
-        types.KeyboardButton("📦 Бэкап конфигов"),
+def keyboard(*rows, back="home"):
+    kb = types.InlineKeyboardMarkup(row_width=2)
+    for row in rows:
+        kb.row(*(types.InlineKeyboardButton(text, callback_data=data) for text, data in row))
+    if back:
+        footer(kb, back)
+    return kb
+
+
+def footer(kb, back="home"):
+    kb.row(
+        types.InlineKeyboardButton("⬅️ Назад", callback_data=back),
+        types.InlineKeyboardButton("🏠 Главная", callback_data="home"),
     )
     return kb
 
 
-def dashboard_inline_keyboard(include_search=True):
-    ikb = types.InlineKeyboardMarkup(row_width=2)
-    ikb.add(
-        types.InlineKeyboardButton("🔄 Статус ботов", callback_data="view_status"),
-        types.InlineKeyboardButton("📈 Сводка", callback_data="view_summary"),
-        types.InlineKeyboardButton("🎮 Выбрать игру", callback_data="select_target"),
-        types.InlineKeyboardButton("🖥 Нагрузка сервера", callback_data="view_server"),
-        types.InlineKeyboardButton("⚙️ Управление / Система", callback_data="view_sys"),
-        types.InlineKeyboardButton("⚙️ Настройки уведомлений", callback_data="notifications"),
-        types.InlineKeyboardButton("⏱ Активные таймеры", callback_data="page:timers:0"),
+def main_keyboard():
+    return keyboard(
+        [("🤖 Аккаунты", "view_status"), ("🎮 Игры", "games")],
+        [("🔐 Guard", "2fa_refresh"), ("⏱ Таймеры", "page:timers:0")],
+        [("📊 Статистика", "view_summary"), ("🖥 Сервер", "view_server")],
+        [("⚙️ Настройки", "settings"), ("🔄 Обновить", "home")],
+        back=None,
     )
-    if include_search:
-        ikb.row(types.InlineKeyboardButton("🔍 Поиск бота", callback_data="search:status"))
-    return ikb
+
+
+def dashboard_inline_keyboard():
+    return keyboard(
+        [("🤖 Аккаунты", "view_status"), ("⏱ Таймеры", "page:timers:0")],
+        [("За сутки", "day"), ("За неделю", "week")],
+    )
 
 
 def cancel_wizard_keyboard():
-    kb = types.ReplyKeyboardMarkup(resize_keyboard=True)
-    kb.add(types.KeyboardButton("❌ Отмена"))
-    return kb
+    return keyboard([("❌ Отмена", "cancel")], back="cancel")
+
+
+def settings_keyboard():
+    return keyboard(
+        [("🔔 Уведомления", "notifications"), ("📦 Бэкапы", "backups")],
+        [("🎨 Отображение", "display"), ("ℹ️ О боте", "about")],
+        [("📖 Помощь", "help")],
+    )

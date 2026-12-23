@@ -1,4 +1,5 @@
 from handlers import bots, games
+from handlers.common import render
 from handlers.fleet import search_result
 from handlers.state import USER_WIZARD
 from keyboards.main_kb import main_keyboard
@@ -8,7 +9,7 @@ def process_wizard(bot, message):
     chat_id, text = message.chat.id, message.text.strip()
     if text == "❌ Отмена":
         USER_WIZARD.pop(chat_id, None)
-        bot.send_message(chat_id, "❌ Действие отменено.", reply_markup=main_keyboard())
+        render(bot, chat_id, "❌ Действие отменено.", reply_markup=main_keyboard())
         return
     state = USER_WIZARD[chat_id]
     mode = state.get("mode", "add_bot")

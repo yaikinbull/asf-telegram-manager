@@ -1,9 +1,8 @@
-from threading import Lock
-
 from config import ADMIN_IDS
+from handlers.common import remove, render
+from handlers.confirmation import invalidate
+from handlers.state import ADMIN_LOCKS, USER_WIZARD
 from services.asf_api import IPCError
-
-_locks = {uid: Lock() for uid in ADMIN_IDS}
 
 
 def admin_only(bot, handler, *, callback=False):
@@ -16,11 +15,28 @@ def admin_only(bot, handler, *, callback=False):
                 if callback:
                     bot.answer_callback_query(event.id, "Доступ запрещён")
                 return
-            lock = _locks[uid]
+            lock = ADMIN_LOCKS[uid]
             if not lock.acquire(blocking=not callback):
                 bot.answer_callback_query(event.id, "Дождитесь завершения операции.")
                 return
             try:
+                if not callback or not (event.data or "").startswith(("confirm_", "noop")):
+                    invalidate(uid)
+                cleanup = not callback and (
+                    uid in USER_WIZARD
+                    or event.text.startswith("/")
+                    or event.text
+                    in (
+                        "📊 Панель управления",
+                        "➕ Добавить бота",
+                        "🔐 Код 2FA",
+                        "📦 Бэкап конфигов",
+                        "⏸ Пауза фарма",
+                        "▶️ Возобновить фарм",
+                    )
+                )
+                if cleanup:
+                    remove(bot, uid, event.message_id)
                 handler(bot, event)
             finally:
                 lock.release()
@@ -31,7 +47,8 @@ def admin_only(bot, handler, *, callback=False):
                 except Exception:
                     pass
             try:
-                bot.send_message(
+                render(
+                    bot,
                     uid,
                     str(exc) if isinstance(exc, IPCError) else "❌ Ошибка при выполнении операции.",
                 )

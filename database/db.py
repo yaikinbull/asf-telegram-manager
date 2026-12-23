@@ -34,7 +34,7 @@ def initialize():
         CREATE TABLE IF NOT EXISTS settings (
           chat_id INTEGER PRIMARY KEY, summary_interval INTEGER NOT NULL DEFAULT 86400,
           next_summary REAL NOT NULL, notify_disconnect INTEGER NOT NULL DEFAULT 1,
-          compact INTEGER NOT NULL DEFAULT 0
+          compact INTEGER NOT NULL DEFAULT 1
         );
         CREATE TABLE IF NOT EXISTS events_log (
           id INTEGER PRIMARY KEY, created_at REAL NOT NULL, bot_name TEXT NOT NULL,
@@ -58,7 +58,7 @@ def initialize():
         for uid in ADMIN_IDS:
             interval = 86400 if uid == OWNER_ID else 0
             conn.execute(
-                "INSERT OR IGNORE INTO settings(chat_id,summary_interval,next_summary,notify_disconnect,notify_ipc) VALUES(?,?,?,?,?)",
+                "INSERT OR IGNORE INTO settings(chat_id,summary_interval,next_summary,notify_disconnect,notify_ipc,compact) VALUES(?,?,?,?,?,1)",
                 (
                     uid,
                     interval,
@@ -67,6 +67,10 @@ def initialize():
                     int(uid == OWNER_ID),
                 ),
             )
+        # Select the new compact layout once, retaining subsequent user choices.
+        if not conn.execute("SELECT 1 FROM metadata WHERE key='inline_panel'").fetchone():
+            conn.execute("UPDATE settings SET compact=1")
+            conn.execute("INSERT INTO metadata VALUES('inline_panel','1')")
         if not conn.execute("SELECT 1 FROM metadata WHERE key='legacy_import'").fetchone():
             if GOALS_FILE.exists():
                 goals = json.loads(GOALS_FILE.read_text(encoding="utf-8"))

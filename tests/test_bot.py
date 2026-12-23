@@ -38,6 +38,11 @@ class BotTests(unittest.TestCase):
     def setUp(self):
         self.assertEqual(db.DB_PATH, root / "data/bot.db")
         db.initialize()
+        with db.connection() as conn:
+            conn.execute("DELETE FROM metadata WHERE key LIKE 'panel:%'")
+        from handlers.common import cancel_expiry
+
+        self.addCleanup(cancel_expiry, 2)
         confirmation._pending.clear()
         state.USER_WIZARD.clear()
         state.TARGET_BOT.clear()
@@ -63,7 +68,18 @@ class BotTests(unittest.TestCase):
         self.callback(NS(id="query", from_user=self.user, message=self.msg, data=data))
 
     def yes(self):
-        return self.bot.send_message.call_args.kwargs["reply_markup"].keyboard[0][0].callback_data
+        return self.panel()[1].keyboard[0][0].callback_data
+
+    def panel(self):
+        for method, args, kwargs in reversed(self.bot.method_calls):
+            if method == "edit_message_text":
+                return kwargs["text"], kwargs["reply_markup"]
+            if method == "send_message":
+                return args[1], kwargs["reply_markup"]
+        self.fail("Panel not rendered")
+
+    def labels(self):
+        return " ".join(button.text for row in self.panel()[1].keyboard for button in row)
 
     def test_registration(self):
         client = main.telebot.TeleBot("1:example", threaded=False)
@@ -85,8 +101,7 @@ class BotTests(unittest.TestCase):
         for command in ["start", "status", "help", "summary", "clear_timers", "reset_timer"]:
             self.bot.reset_mock()
             self.send("/" + command)
-            self.bot.send_message.assert_called()
-            self.assertNotIn("Ошибка", self.bot.send_message.call_args.args[1])
+            self.assertNotIn("Ошибка", self.panel()[0])
         self.post.assert_not_called()
 
     def test_access_and_stale(self):
@@ -263,7 +278,7 @@ class BotTests(unittest.TestCase):
         db.event("farm_complete", "test")
         for period in (1, 7):
             self.send(f"/summary {period}")
-            self.assertIn("Завершения фарма: ", self.bot.send_message.call_args.args[1])
+            self.assertIn("Завершения фарма: ", self.panel()[0])
         self.get.assert_not_called()
 
     def test_sigterm(self):
@@ -367,9 +382,9 @@ with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.tele
         result = {f"unit_{i:03d}": {} for i in range(103)}
         self.get.return_value.json.return_value = {"Result": result}
         self.send("/status")
-        self.assertIn("unit_009", self.bot.send_message.call_args.args[1])
+        self.assertIn("unit_009", self.labels())
         self.click("page:status:10")
-        self.assertIn("unit_102", self.bot.edit_message_text.call_args.kwargs["text"])
+        self.assertIn("unit_102", self.labels())
         self.assertIn(
             "Стр. 11/11",
             str(
@@ -381,7 +396,7 @@ with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.tele
             ),
         )
         self.click("page:status:9")
-        self.assertIn("unit_090", self.bot.edit_message_text.call_args.kwargs["text"])
+        self.assertIn("unit_090", self.labels())
 
     def test_find_login(self):
         from handlers import fleet
@@ -391,7 +406,7 @@ with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.tele
         self.get.return_value.json.return_value = {"Result": {"named_1": {}, "other": {}}}
         self.click("search:status")
         self.send("NDME")
-        text = self.bot.send_message.call_args.args[1]
+        text = self.labels()
         self.assertIn("named_1", text)
         self.assertNotIn("other", text)
         self.assertNotIn("FindMe", text)
@@ -403,7 +418,7 @@ with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.tele
             "Result": "\n".join(f"<unit_{i}> sample" for i in range(103))
         }
         self.send("🔐 Код 2FA")
-        text = self.bot.send_message.call_args.args[1]
+        text = self.panel()[0]
         self.assertEqual(text.count("sample"), 10)
         self.click("page:codes:10")
         text = self.bot.edit_message_text.call_args.kwargs["text"]
@@ -493,3 +508,101 @@ with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.tele
         text = self.bot.edit_message_text.call_args.kwargs["text"]
         self.assertEqual(text.count("осталось"), 2)
         ElementTree.fromstring("<root>" + text + "</root>")
+
+    def test_home_and_server(self):
+        self.send("/start")
+        self.assertNotIn("/help", self.panel()[0])
+        self.assertEqual(len(self.panel()[1].keyboard), 4)
+        self.bot.reset_mock()
+        self.click("view_server")
+        self.assertIn("CPU", self.panel()[0])
+        self.assertIn("%", self.panel()[0])
+        self.assertIn("⬅️ Назад", self.labels())
+        self.assertIn("🏠 Главная", self.labels())
+        self.click(self.panel()[1].keyboard[-1][0].callback_data)
+        self.assertIn("Управление фермой", self.panel()[0])
+        self.bot.send_message.assert_not_called()
+
+    def test_inline_flow(self):
+        self.get.return_value.json.return_value = {
+            "Result": {"user<&>": {"IsConnectedAndLoggedOn": True}}
+        }
+        self.send("/start")
+        self.bot.reset_mock()
+        self.click("view_status")
+        self.assertNotIn("Стр.", self.labels())
+        self.assertIn("user<&>", self.labels())
+        self.assertNotIn("user", self.panel()[0])
+        self.click(self.yes())
+        self.assertIn("user&lt;&amp;&gt;", self.panel()[0])
+        self.assertIn("Стоп", self.labels())
+        self.click("games")
+        self.assertIn("Избранное", self.labels())
+        self.click("favorites")
+        self.assertIn("Dota 2", self.labels())
+        self.click("settings")
+        self.click("notifications")
+        self.assertIn("Главная", self.labels())
+        self.click("add")
+        self.assertIn(2, state.USER_WIZARD)
+        self.click("home")
+        self.assertNotIn(2, state.USER_WIZARD)
+        self.click("ask_reboot")
+        self.assertIn("Да, подтверждаю", self.labels())
+        self.click("confirm_cancel")
+        self.bot.send_message.assert_not_called()
+
+    def test_panel_replacement(self):
+        self.send("/start")
+        self.bot.send_message.return_value.message_id = 99
+        self.send("/start")
+        self.bot.delete_message.assert_called_with(2, 77)
+        self.send("/help")
+        self.assertEqual(self.bot.edit_message_text.call_args.kwargs["message_id"], 99)
+        self.bot.edit_message_text.side_effect = Exception("Bad Request: message to edit not found")
+        self.bot.send_message.return_value.message_id = 101
+        self.send("/status")
+        from handlers.common import current
+
+        self.assertEqual(current(2), 101)
+
+    def test_game_confirmation_on_account_panel(self):
+        (accounts / "one.json").write_text("{}")
+        self.click("target_one")
+        self.click("favorites")
+        self.click("game_dota")
+        token = self.yes()
+        self.click(token)
+        self.assertIn("Dota 2", self.panel()[0])
+        self.assertIn("Избранное", self.labels())
+        self.post.assert_called_once()
+        self.click("ask_restart")
+        token = self.yes()
+        self.click("home")
+        self.click(token)
+        self.post.assert_called_once()
+
+    def test_guard_cleanup(self):
+        with patch("handlers.common.Timer") as timer:
+            self.send("🔐 Код 2FA")
+            self.assertIn("Steam Guard", self.panel()[0])
+            timer.call_args.args[1]()
+            self.assertIn("истёк", self.panel()[0])
+            self.click("2fa_refresh")
+            self.click("settings")
+            timer.call_args.args[1]()
+            self.assertIn("Настройки", self.panel()[0])
+
+    def test_idle_title(self):
+        from services.fleet import TITLES
+        from services.games import app_title
+
+        self.addCleanup(TITLES.pop, "12130", None)
+        self.addCleanup(app_title.cache_clear)
+        with patch("services.games.requests.get") as get:
+            get.return_value.json.return_value = {"12130": {"data": {"name": "Sample & Co"}}}
+            from services.fleet import idle_title
+
+            self.assertEqual(idle_title(12130, lookup=True), "Sample & Co")
+            self.assertEqual(idle_title(12130), "Sample & Co")
+            get.assert_called_once()

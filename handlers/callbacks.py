@@ -1,15 +1,115 @@
 from copy import copy
+from types import SimpleNamespace
 
+from database import db
+from formatting import escaped
 from handlers import bots, dashboard, fleet, games, system
+from handlers.common import current, remember, render
 from handlers.confirmation import STALE, resolve
-from handlers.state import TARGET_BOT
+from handlers.start import handle_message
+from handlers.state import TARGET_BOT, USER_WIZARD
+from keyboards.games_kb import favorites, games_inline_keyboard
+from keyboards.main_kb import keyboard, settings_keyboard
 from services.games import GAMES
 
 
 def handle_callbacks(bot, call):
     data = call.data or ""
-    if data in ("noop", "notifications") or data.startswith(
-        ("notify:", "filter:", "compact:", "page:", "search:")
+    uid = call.from_user.id
+    mid = current(uid)
+    if mid is None:
+        mid = call.message.message_id
+        remember(uid, mid)
+    if data.startswith("confirm_"):
+        return resolve(bot, call)
+    if data == "noop":
+        return bot.answer_callback_query(call.id)
+    if mid != call.message.message_id:
+        if data not in (
+            "home",
+            "view_status",
+            "view_summary",
+            "page:timers:0",
+            "day",
+            "week",
+            "view_server",
+        ):
+            return bot.answer_callback_query(call.id, STALE)
+        call = copy(call)
+        call.message = copy(call.message)
+        call.message.message_id = mid
+    USER_WIZARD.pop(uid, None)
+    if data in ("home", "cancel"):
+        TARGET_BOT.pop((uid, mid), None)
+        bot.answer_callback_query(call.id)
+        return dashboard.home(bot, uid)
+    commands = {
+        "help": "/help",
+        "add": "➕ Добавить бота",
+        "backup": "/backup",
+        "day": "/summary 1",
+        "week": "/summary 7",
+        "clear": "/clear_timers",
+        "pause_all": "⏸ Пауза фарма",
+        "resume_all": "▶️ Возобновить фарм",
+    }
+    if data in commands:
+        bot.answer_callback_query(call.id)
+        return handle_message(bot, SimpleNamespace(chat=call.message.chat, text=commands[data]))
+    if data in (
+        "settings",
+        "backups",
+        "about",
+        "display",
+        "toggle_display",
+        "games",
+        "selected_games",
+        "favorites",
+    ):
+        bot.answer_callback_query(call.id)
+        if data == "settings":
+            return render(bot, uid, "⚙️ <b>Настройки</b>", settings_keyboard())
+        if data == "backups":
+            return render(
+                bot,
+                uid,
+                "📦 <b>Резервные копии</b>\nАрхив содержит конфиденциальные данные ASF.",
+                keyboard([("📦 Скачать архив", "backup")], back="settings"),
+            )
+        if data == "about":
+            return render(
+                bot,
+                uid,
+                "ℹ️ <b>ASF Telegram Manager</b>\nУправление ArchiSteamFarm и мониторинг сервера.",
+                keyboard(back="settings"),
+            )
+        if data in ("display", "toggle_display"):
+            if data == "toggle_display":
+                db.change_setting(uid, "compact")
+            compact = db.settings()[uid]["compact"]
+            return render(
+                bot,
+                uid,
+                "🎨 <b>Отображение</b>\nСейчас: "
+                + ("компактный вид" if compact else "подробный вид"),
+                keyboard(
+                    [("Подробный вид" if compact else "Компактный вид", "toggle_display")],
+                    back="settings",
+                ),
+            )
+        if data == "games":
+            TARGET_BOT[uid, mid] = "ASF"
+        target = TARGET_BOT.get((uid, mid))
+        if not target:
+            return dashboard.home(bot, uid)
+        return render(
+            bot,
+            uid,
+            "🎮 <b>Игры</b>\n👤 " + ("Все аккаунты" if target == "ASF" else escaped(target, 120)),
+            favorites() if data == "favorites" else games_inline_keyboard(),
+        )
+    if data == "notifications" or data.startswith(
+        ("filters:", "notify:", "filter:", "compact:", "page:", "search:")
     ):
         return fleet.route(bot, call)
     if data.startswith("account:"):
@@ -20,18 +120,18 @@ def handle_callbacks(bot, call):
         if action == "menu":
             return fleet.menu(bot, call, name)
         call = copy(call)
+        if action == "timer":
+            TARGET_BOT[uid, mid] = name
+            return games.set_goal(bot, call)
         if action == "target":
             data = "target_" + name
-        elif action in ("start", "stop"):
+        elif action in ("start", "stop", "pause", "resume"):
             data = f"pwr_{action}_{name}"
         elif action in ("Invisible", "Online"):
             data = f"st_{name}_{action}"
         else:
             return bot.answer_callback_query(call.id, STALE)
         call.data = data
-    if data.startswith("confirm_"):
-        resolve(bot, call)
-        return
     if (
         data.startswith(("game_", "search_game", "set_game_goal"))
         and (call.from_user.id, call.message.message_id) not in TARGET_BOT

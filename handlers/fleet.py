@@ -3,10 +3,11 @@ import time
 
 from database import db
 from formatting import c, escaped
-from handlers.common import safe_edit
-from handlers.state import USER_WIZARD
+from handlers.common import expire_guard, render, safe_edit
+from handlers.state import ADMIN_LOCKS, LIST_PAGE, USER_WIZARD
 from keyboards.bots_kb import (
     account_keyboard,
+    filters,
     fleet_keyboard,
     key,
     navigate,
@@ -16,11 +17,11 @@ from keyboards.bots_kb import (
 from keyboards.main_kb import (
     cancel_wizard_keyboard,
     dashboard_inline_keyboard,
-    main_keyboard,
+    keyboard,
 )
 from services.accounts import get_bot_names
 from services.asf_api import IPCError, fetch_bots, send_asf_command
-from services.fleet import page_of, select, status
+from services.fleet import flags, idle_title, page_of, select, status
 
 HEADINGS = {
     "target": "👤 <b>Выберите аккаунт:</b>",
@@ -45,20 +46,42 @@ def show(bot, uid, mid=None, mode="status", page=0, query=None):
     except IPCError as exc:
         if mode == "status":
             if mid is None:
-                return bot.send_message(uid, str(exc), reply_markup=dashboard_inline_keyboard())
+                return render(bot, uid, str(exc), reply_markup=dashboard_inline_keyboard())
             return safe_edit(bot, uid, mid, str(exc), dashboard_inline_keyboard())
         result = {}
     if mode != "status":
         result = {n: result.get(n, {}) for n in sorted(set(get_bot_names()) | result.keys())}
     names, page, count = select(result, options["bot_filter"], page, query)
-    text = status(result, names, options["compact"])
-    if mode != "status":
-        text = HEADINGS[mode] + "\n" + text
+    LIST_PAGE[uid, mode] = page
+    labels = {}
+    for name in names:
+        info = result[name]
+        online, farm, paused = flags(info)
+        icon = "🔴" if not online else "⏸" if paused else "🃏" if farm else "🟢"
+        games = (info.get("CardsFarmer") or {}).get("CurrentGamesFarming") or []
+        idle = (info.get("BotConfig") or {}).get("GamesPlayedWhileIdle") or []
+        game = games[0].get("GameName") if games else idle_title(idle[0]) if idle else ""
+        labels[name] = f"{icon} {name[:25]}" + (
+            f" · {str(game)[:19]}" if game and online and not paused else ""
+        )
+    if mode == "status" and not options["compact"]:
+        text = status(result, names, False)
+    else:
+        online = sum(flags(info)[0] for info in result.values())
+        text = (
+            HEADINGS[mode] or "🤖 <b>Аккаунты</b>"
+        ) + f" · {len(result)}\n🟢 Онлайн: {online}  ·  🔴 Оффлайн: {len(result) - online}"
+        if not names:
+            text += "\nНет подходящих аккаунтов."
     if query:
         text = "🔍 Результаты поиска\n" + text
-    kb = fleet_keyboard(mode, names, page, count, options)
+    if options["bot_filter"] != "all":
+        text += "\n🎛 " + ("Фармят" if options["bot_filter"] == "farm" else "Пауза / Оффлайн")
+    kb = fleet_keyboard(mode, names, page, count, options, labels)
     if mid is None:
-        sent = bot.send_message(uid, text, reply_markup=kb)
+        sent = render(bot, uid, text, reply_markup=kb)
+        if not query:
+            _search.pop((uid, sent.message_id), None)
         if query:
             if len(_search) >= 256:
                 _search.pop(next(iter(_search)))
@@ -69,7 +92,7 @@ def show(bot, uid, mid=None, mode="status", page=0, query=None):
 
 def search_result(bot, uid, text, state):
     USER_WIZARD.pop(uid, None)
-    bot.send_message(uid, "🔍 Поиск бота", reply_markup=main_keyboard())
+
     show(bot, uid, mode=state["list"], query=text)
 
 
@@ -81,9 +104,8 @@ def codes(bot, uid, mid=None, page=0):
     rows, page, total = page_of(lines, page)
     text = "🔐 <b>Коды Steam Guard:</b>\n" + c("\n".join(escaped(line, 370) for line in rows))
     kb = twofa_inline_keyboard(page, total)
-    if mid is None:
-        return bot.send_message(uid, text, reply_markup=kb)
-    safe_edit(bot, uid, mid, text, kb)
+    render(bot, uid, text, kb)
+    expire_guard(bot, uid, ADMIN_LOCKS[uid])
 
 
 def route(bot, call):
@@ -106,19 +128,31 @@ def route(bot, call):
         return
     if kind == "search":
         USER_WIZARD[uid] = {"mode": "bot_search", "list": parts[1]}
-        bot.send_message(
-            uid, "🔍 Введите часть имени или логина бота:", reply_markup=cancel_wizard_keyboard()
+        render(
+            bot,
+            uid,
+            "🔍 Введите часть имени или логина бота:",
+            reply_markup=cancel_wizard_keyboard(),
         )
         return
     _, mode, value = parts
+    if kind == "filters":
+        return safe_edit(
+            bot, uid, mid, "🎛 <b>Фильтр и вид</b>", filters(mode, int(value), db.settings()[uid])
+        )
     if mode == "timers":
         rows, page, total = page_of(db.pending(), int(value))
         text = "⏱ <b>Активные таймеры:</b>\n" + "\n".join(
             f"• {escaped(g['bot'], 100)}: {escaped(g['title'], 120)} (осталось {max(0, (g['end_ts'] - time.time()) / 3600):.1f} ч.)"
             for g in rows
         )
-        kb = dashboard_inline_keyboard()
+        if not rows:
+            text += "Нет активных таймеров."
+        kb = keyboard([("➕ Таймер", "games"), ("Очистить", "clear")], back=None)
         navigate(kb, "timers", page, total)
+        from keyboards.main_kb import footer
+
+        footer(kb)
         return safe_edit(bot, uid, mid, text, kb)
     if mode == "codes":
         return codes(bot, uid, mid, int(value))
@@ -141,12 +175,36 @@ def resolve_name(token):
     return next((n for n in fetch_bots() if key(n) == token), None)
 
 
-def menu(bot, call, name):
-    bot.answer_callback_query(call.id)
-    safe_edit(
+def menu(bot, call, name, feedback=None):
+    bot.answer_callback_query(call.id, feedback)
+    uid = call.from_user.id
+    info = fetch_bots().get(name, {})
+    online, _, paused = flags(info)
+    farmer = info.get("CardsFarmer") or {}
+    games = farmer.get("CurrentGamesFarming") or []
+    idle = (info.get("BotConfig") or {}).get("GamesPlayedWhileIdle") or []
+    playing = [str(game.get("GameName") or game.get("AppID", "")) for game in games]
+    titles = playing or [idle_title(x, lookup=i == 0) for i, x in enumerate(idle)]
+    cards = sum(g.get("CardsRemaining", 0) for g in farmer.get("GamesToFarm") or []) or farmer.get(
+        "CardsRemaining", 0
+    )
+    state = (
+        "🔴 Оффлайн"
+        if not online
+        else "⏸ Пауза"
+        if paused
+        else "🟢 Фарм карточек"
+        if farmer.get("NowFarming")
+        else "🟢 В сети · Idle"
+    )
+    text = f"🤖 <b>{escaped(name, 180)}</b>\n{state}\n🎮 {escaped(', '.join(titles) or '—', 300)}\n🃏 Осталось карт: {escaped(cards, 12)}"
+    timers = [g for g in db.pending() if g["bot"] in (name, "ASF")]
+    text += "\n⏱ Таймер: " + (
+        f"{max(0, (timers[0]['end_ts'] - time.time()) / 3600):.1f} ч." if timers else "нет"
+    )
+    render(
         bot,
-        call.from_user.id,
-        call.message.message_id,
-        "🤖 <b>" + escaped(name, 180) + "</b>",
-        account_keyboard(key(name)),
+        uid,
+        text,
+        account_keyboard(key(name), online, paused, LIST_PAGE.get((uid, "status"), 0)),
     )

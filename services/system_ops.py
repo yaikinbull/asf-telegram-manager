@@ -1,55 +1,68 @@
 import datetime
-import html
 import os
+import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from config import ASF_CONFIG_DIR, BACKUP_DIR
-from formatting import b, c, it
+from formatting import b, c
 from services.asf_api import send_asf_command
 
 
-def get_server_stats():
+def _ticks():
+    ticks = list(map(int, Path("/proc/stat").read_text().splitlines()[0].split()[1:9]))
+    return sum(ticks), ticks[3] + ticks[4]
+
+
+def metrics():
+    total, idle = _ticks()
+    time.sleep(0.15)
+    after, free = _ticks()
+    cpu = round(100 * (1 - (free - idle) / max(1, after - total)))
+    mem = {
+        line.split(":")[0]: int(line.split()[1])
+        for line in Path("/proc/meminfo").read_text().splitlines()
+    }
+    size = mem["MemTotal"] // 1024
+    used = size - mem["MemAvailable"] // 1024
+    return max(0, min(cpu, 100)), used, size
+
+
+def brief_stats():
     try:
-        now_str = datetime.datetime.now().strftime("%H:%M:%S")
-        uptime = subprocess.check_output(["uptime", "-p"], text=True).strip()
-        load = subprocess.check_output(
-            "cat /proc/loadavg | awk '{print $1, $2, $3}'", shell=True, text=True
-        ).strip()
-        mem = subprocess.check_output(
-            "free -m | awk 'NR==2{printf \"%s / %s МБ (%.1f%%)\", $3, $2, $3*100/$2}'",
-            shell=True,
-            text=True,
-        ).strip()
-        disk = subprocess.check_output(
-            "df -h / | awk 'NR==2{printf \"%s / %s (%s)\", $3, $2, $5}'", shell=True, text=True
-        ).strip()
-        return (
-            "🖥 "
-            + b("Состояние сервера")
-            + " "
-            + it(f"({now_str})")
-            + "\n\n⏱ "
-            + b("Аптайм:")
-            + " "
-            + c(html.escape(uptime))
-            + "\n⚙️ "
-            + b("CPU:")
-            + " "
-            + c(html.escape(load))
-            + "\n🧠 "
-            + b("ОЗУ:")
-            + " "
-            + c(html.escape(mem))
-            + "\n💾 "
-            + b("Диск:")
-            + " "
-            + c(html.escape(disk))
+        cpu, used, size = metrics()
+        return f"🖥 CPU {cpu}%  ·  RAM {used / size:.0%}"
+    except (OSError, ValueError, KeyError, ZeroDivisionError):
+        return "🖥 Метрики недоступны"
+
+
+def get_server_stats():
+    def bar(label, value):
+        n = round(value / 10)
+        return c(f"{label:<5} " + "▰" * n + "▱" * (10 - n) + f" {value}%")
+
+    try:
+        cpu, used, size = metrics()
+        disk = shutil.disk_usage("/")
+        minutes = int(float(Path("/proc/uptime").read_text().split()[0])) // 60
+        return "\n".join(
+            [
+                "🖥 <b>Состояние сервера</b> " + time.strftime("%H:%M"),
+                f"⏳ Аптайм: {minutes // 1440}д {minutes // 60 % 24}ч {minutes % 60}м",
+                "",
+                bar("CPU", cpu),
+                bar("RAM", round(100 * used / size)),
+                bar("Диск", round(100 * disk.used / disk.total)),
+                "",
+                f"RAM: {used} / {size} МБ",
+                f"Диск: {disk.used / 2**30:.1f} / {disk.total / 2**30:.1f} ГБ",
+            ]
         )
-    except Exception:
-        return "❌ Не удалось получить данные сервера: " + "ошибка системы"
+    except (OSError, ValueError, KeyError, ZeroDivisionError):
+        return "❌ Не удалось получить данные сервера."
 
 
 def send_config_backup(bot, chat_id):

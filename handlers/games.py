@@ -6,9 +6,10 @@ import time
 from database import db
 from formatting import b, c, escaped
 from handlers import fleet
-from handlers.common import safe_edit
+from handlers.common import render, safe_edit
 from handlers.confirmation import ask
 from handlers.state import TARGET_BOT, USER_WIZARD
+from keyboards.bots_kb import key as account_key
 from keyboards.games_kb import games_inline_keyboard
 from keyboards.main_kb import cancel_wizard_keyboard, main_keyboard
 from services.accounts import get_bot_names, update_idle_config
@@ -36,7 +37,7 @@ def set_target(bot, call):
         chat_id,
         msg_id,
         "🎮 " + b("Выбор игры") + " для: " + c(html.escape(t_bot)),
-        games_inline_keyboard(),
+        games_inline_keyboard("account:menu:" + account_key(t_bot) if t_bot != "ASF" else "home"),
     )
 
 
@@ -45,7 +46,8 @@ def search_game(bot, call):
     bot.answer_callback_query(call.id)
     t_bot = TARGET_BOT[chat_id, call.message.message_id]
     USER_WIZARD[chat_id] = {"mode": "game_search", "target": t_bot}
-    bot.send_message(
+    render(
+        bot,
         chat_id,
         "🔍 Напишите игры " + b("через запятую") + " (например: " + c("Rust, Portal 2") + "):",
         reply_markup=cancel_wizard_keyboard(),
@@ -57,7 +59,8 @@ def set_goal(bot, call):
     bot.answer_callback_query(call.id)
     t_bot = TARGET_BOT[chat_id, call.message.message_id]
     USER_WIZARD[chat_id] = {"mode": "game_goal", "step": "game", "target": t_bot}
-    bot.send_message(
+    render(
+        bot,
         chat_id,
         "⏱ Шаг 1/2: Напишите " + b("игру или AppID") + " для " + c(html.escape(t_bot)) + ":",
         reply_markup=cancel_wizard_keyboard(),
@@ -86,7 +89,9 @@ def play_game(bot, call):
                 + c(html.escape(t_bot))
                 + "]\n"
                 + c(escaped(html.unescape(res), 3000)),
-                games_inline_keyboard(),
+                games_inline_keyboard(
+                    "account:menu:" + account_key(t_bot) if t_bot != "ASF" else "home"
+                ),
             )
 
         ask(
@@ -105,12 +110,13 @@ def process_game(bot, chat_id, text, state, mode):
             bot.send_chat_action(chat_id, "typing")
             aid, title = search_steam_app(text)
             if not aid:
-                bot.send_message(
-                    chat_id, "❌ Игра не найдена. Введите точное название или цифровой AppID:"
+                render(
+                    bot, chat_id, "❌ Игра не найдена. Введите точное название или цифровой AppID:"
                 )
                 return
             state["app_id"], state["title"], state["step"] = aid, title, "hours"
-            bot.send_message(
+            render(
+                bot,
                 chat_id,
                 "✅ Найдено: "
                 + b(html.escape(title))
@@ -130,7 +136,8 @@ def process_game(bot, chat_id, text, state, mode):
                 if not math.isfinite(hrs) or hrs <= 0:
                     raise ValueError()
             except ValueError:
-                bot.send_message(
+                render(
+                    bot,
                     chat_id,
                     "⚠️ Введите число часов (например: " + c("+33") + " или " + c("33") + "):",
                 )
@@ -146,7 +153,8 @@ def process_game(bot, chat_id, text, state, mode):
                 db.schedule(
                     chat_id, {"bot": t_bot, "app_id": aid, "title": title, "end_ts": end_ts}
                 )
-                bot.send_message(
+                render(
+                    bot,
                     chat_id,
                     "⏱ "
                     + b("Таймер установлен!")
@@ -182,7 +190,8 @@ def process_game(bot, chat_id, text, state, mode):
                 not_found.append(escaped(q, 56))
         USER_WIZARD.pop(chat_id, None)
         if not found_ids:
-            bot.send_message(
+            render(
+                bot,
                 chat_id,
                 "❌ Ни одной игры не найдено. Попробуйте написать название точнее или указать AppID.",
                 reply_markup=main_keyboard(),
@@ -203,7 +212,7 @@ def process_game(bot, chat_id, text, state, mode):
             if not_found:
                 msg += "\n\n⚠️ Не найдены: " + ", ".join(not_found)
             msg += "\n\n" + c(escaped(html.unescape(res), max(100, 4000 - len(msg))))
-            bot.send_message(chat_id, msg, reply_markup=main_keyboard())
+            render(bot, chat_id, msg, reply_markup=main_keyboard())
             return
 
         ask(

@@ -4,7 +4,7 @@ import os
 from config import ASF_CONFIG_DIR
 from formatting import b, c, escaped
 from handlers import fleet
-from handlers.common import safe_edit
+from handlers.common import render, safe_edit
 from handlers.state import USER_WIZARD
 from keyboards.bots_kb import (
     account_keyboard,
@@ -14,7 +14,7 @@ from keyboards.bots_kb import (
 from keyboards.main_kb import main_keyboard
 from keyboards.system_kb import sys_inline_keyboard
 from services.accounts import get_master_steamid
-from services.asf_api import send_asf_command
+from services.asf_api import IPCError, execute, send_asf_command
 from services.storage import changes, write_json
 
 
@@ -25,20 +25,22 @@ def power_menu(bot, call):
 
 
 def power(bot, call):
-    chat_id, msg_id = call.message.chat.id, call.message.message_id
+    chat_id = call.message.chat.id
     data = call.data
     _, act, target_b = data.split("_", 2)
-    bot.answer_callback_query(call.id, f"{act} {target_b}..."[:190])
+    if target_b != "ASF":
+        try:
+            execute(f"{act} {target_b}")
+        except IPCError as exc:
+            return bot.answer_callback_query(call.id, str(exc), show_alert=True)
+        return fleet.menu(bot, call, target_b, feedback="✅ Команда отправлена")
+    bot.answer_callback_query(call.id, "Выполняю…")
     res = send_asf_command(f"{act} {target_b}")
-    safe_edit(
+    render(
         bot,
         chat_id,
-        msg_id,
-        "🔌 "
-        + b(f"{act.upper()} [{html.escape(target_b)}]:")
-        + "\n"
-        + c(escaped(html.unescape(res), 3200)),
-        account_keyboard(key(target_b)) if target_b != "ASF" else sys_inline_keyboard(),
+        "🔌 " + b(act.upper()) + "\n" + c(escaped(html.unescape(res), 3200)),
+        sys_inline_keyboard(),
     )
 
 
@@ -91,7 +93,8 @@ def process_account(bot, message, chat_id, text, state):
     if step == "name":
         clean_name = "".join(ch for ch in text if ch.isalnum() or ch in "_-")
         if not clean_name or clean_name.upper() == "ASF":
-            bot.send_message(
+            render(
+                bot,
                 chat_id,
                 "⚠️ Недопустимое имя. Используйте только латинские буквы, цифры и _ (например: "
                 + c("twink1")
@@ -99,20 +102,17 @@ def process_account(bot, message, chat_id, text, state):
             )
             return
         if os.path.exists(os.path.join(ASF_CONFIG_DIR, f"{clean_name}.json")):
-            bot.send_message(chat_id, "⚠️ Бот с таким именем уже существует. Введите другое имя:")
+            render(bot, chat_id, "⚠️ Бот с таким именем уже существует. Введите другое имя:")
             return
         state["name"], state["step"] = clean_name, "login"
-        bot.send_message(chat_id, "👤 Шаг 2/4: Введите " + b("логин Steam") + ":")
+        render(bot, chat_id, "👤 Шаг 2/4: Введите " + b("логин Steam") + ":")
     elif step == "login":
         state["login"], state["step"] = text, "password"
-        bot.send_message(chat_id, "🔑 Шаг 3/4: Введите " + b("пароль Steam") + ":")
+        render(bot, chat_id, "🔑 Шаг 3/4: Введите " + b("пароль Steam") + ":")
     elif step == "password":
         state["password"], state["step"] = text, "proxy"
-        try:
-            bot.delete_message(chat_id, message.message_id)
-        except Exception:
-            pass
-        bot.send_message(
+        render(
+            bot,
             chat_id,
             "🌐 Шаг 4/4: Отправьте "
             + b("прокси")
@@ -142,7 +142,8 @@ def process_account(bot, message, chat_id, text, state):
         with changes:
             write_json(os.path.join(ASF_CONFIG_DIR, f"{bname}.json"), cfg, create=True)
         USER_WIZARD.pop(chat_id, None)
-        bot.send_message(
+        render(
+            bot,
             chat_id,
             "✅ "
             + b(f"Бот [{bname}] создан!")

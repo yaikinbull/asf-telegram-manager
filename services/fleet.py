@@ -102,3 +102,17 @@ def status(result, names, compact):
                 + c(escaped(games or "нет", 90))
             )
     return ("\n" if compact else "\n\n").join(lines)
+
+
+def idle_title(app_id, lookup=False):
+    from requests import RequestException
+
+    from services.games import app_title
+
+    aid = str(app_id)
+    if lookup and aid.isdecimal() and aid not in TITLES:
+        try:
+            TITLES[aid] = app_title(aid)
+        except (RequestException, KeyError, ValueError, TypeError):
+            pass
+    return TITLES.get(aid, aid)

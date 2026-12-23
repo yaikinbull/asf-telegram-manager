@@ -1,22 +1,24 @@
-from telebot import types
+from keyboards.main_kb import keyboard
 
 
 def sys_inline_keyboard():
-    ikb = types.InlineKeyboardMarkup(row_width=2)
-    ikb.add(
-        types.InlineKeyboardButton("▶️ Старт / ⏹ Стоп бота", callback_data="bot_power_menu"),
-        types.InlineKeyboardButton("👻 Невидимка / Сеть", callback_data="stealth_menu"),
-        types.InlineKeyboardButton("🔄 Перезапустить ASF", callback_data="ask_restart"),
-        types.InlineKeyboardButton("🖥 Ребут дедика", callback_data="ask_reboot"),
-        types.InlineKeyboardButton("⬅️ Назад в панель", callback_data="view_status"),
+    return keyboard(
+        [("▶️ Старт / Стоп", "bot_power_menu"), ("👻 Видимость", "stealth_menu")],
+        [("⏸ Пауза", "pause_all"), ("▶️ Продолжить", "resume_all")],
+        [("🎮 Игры", "target_ASF")],
+        back="view_status",
     )
-    return ikb
+
+
+def server_keyboard():
+    return keyboard(
+        [("🔄 Обновить", "view_server")],
+        [("♻️ Рестарт ASF", "ask_restart"), ("🔴 Ребут VPS", "ask_reboot")],
+    )
 
 
 def confirm_keyboard(action_key):
-    ikb = types.InlineKeyboardMarkup(row_width=2)
-    ikb.add(
-        types.InlineKeyboardButton("✅ Да, подтверждаю", callback_data=f"confirm_{action_key}"),
-        types.InlineKeyboardButton("❌ Отмена", callback_data="confirm_cancel"),
+    return keyboard(
+        [("✅ Да, подтверждаю", f"confirm_{action_key}"), ("❌ Отмена", "confirm_cancel")],
+        back="confirm_cancel",
     )
-    return ikb

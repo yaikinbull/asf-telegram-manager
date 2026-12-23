@@ -2,17 +2,23 @@ import time
 
 from config import START_TIME_FILE
 from formatting import b, c
-from handlers.common import safe_edit
+from handlers.common import render, safe_edit
 from handlers.confirmation import ask
-from keyboards.main_kb import dashboard_inline_keyboard
-from keyboards.system_kb import sys_inline_keyboard
+from keyboards.system_kb import server_keyboard, sys_inline_keyboard
 from services.system_ops import get_server_stats, reboot_server, restart_asf
 
 
 def view_server(bot, call):
     chat_id, msg_id = call.message.chat.id, call.message.message_id
     bot.answer_callback_query(call.id, "Проверяю сервер...")
-    safe_edit(bot, chat_id, msg_id, get_server_stats(), dashboard_inline_keyboard())
+    from services.asf_api import IPCError, fetch_bots
+
+    try:
+        fetch_bots()
+        health = "🟢 ASF работает"
+    except IPCError as exc:
+        health = "🔴 " + str(exc)
+    safe_edit(bot, chat_id, msg_id, get_server_stats() + "\n" + health, server_keyboard())
 
 
 def view_system(bot, call):
@@ -26,7 +32,7 @@ def ask_restart(bot, call):
     bot.answer_callback_query(call.id)
 
     def restart():
-        bot.send_message(uid, "🔄 " + b("Перезапуск ASF:") + "\n" + c(restart_asf()))
+        render(bot, uid, "🔄 " + b("Перезапуск ASF:") + "\n" + c(restart_asf()))
 
     ask(bot, uid, "⚠️ " + b("Точно перезапустить ASF?"), restart)
 
@@ -36,7 +42,7 @@ def ask_reboot(bot, call):
     bot.answer_callback_query(call.id)
 
     def reboot():
-        bot.send_message(uid, "🖥 " + b("Дедик перезагружается..."))
+        render(bot, uid, "🖥 " + b("Дедик перезагружается..."))
         reboot_server()
 
     ask(bot, uid, "🚨 " + b("Перезагрузить дедик (VPS)?"), reboot)
@@ -44,4 +50,4 @@ def ask_reboot(bot, call):
 
 def reset_timer(bot, uid):
     START_TIME_FILE.write_text(str(time.time()))
-    bot.send_message(uid, "⏱ " + b("Счётчик времени сброшен!"))
+    render(bot, uid, "⏱ " + b("Счётчик времени сброшен!"))

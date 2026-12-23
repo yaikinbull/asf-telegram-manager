@@ -2,7 +2,8 @@ import html
 
 from database import db
 from formatting import b, c, escaped
-from handlers import fleet
+from handlers import dashboard, fleet
+from handlers.common import render
 from handlers.confirmation import ask
 from handlers.state import USER_WIZARD
 from handlers.system import reset_timer
@@ -10,6 +11,7 @@ from handlers.wizard import process_wizard
 from keyboards.main_kb import (
     cancel_wizard_keyboard,
     dashboard_inline_keyboard,
+    keyboard,
     main_keyboard,
 )
 from services.asf_api import send_asf_command
@@ -33,14 +35,16 @@ def handle_message(bot, message):
         "/reset_timer",
     ):
         USER_WIZARD.pop(chat_id, None)
-        if command in ("/start", "/help"):
-            bot.send_message(
+        if command == "/start":
+            return dashboard.home(bot, chat_id, replace=True)
+        if command == "/help":
+            render(
+                bot,
                 chat_id,
                 "/start — Главное меню и панель управления\n/help — Помощь\n/status — Статус ботов\n/summary — Сводка работы и активные таймеры\n/backup — Скачать бэкап конфигов ASF\n/clear_timers — Удалить все таймеры игр\n/reset_timer — Сбросить общий счётчик времени",
-                reply_markup=main_keyboard(),
+                reply_markup=keyboard(back="settings"),
             )
-            if command == "/help":
-                return
+            return
         if command == "/summary" and text.split()[1:] in (["1"], ["7"]):
             days = int(text.split()[1])
             counts = db.history(days)
@@ -56,12 +60,10 @@ def handle_message(bot, message):
             }
             lines = [f"📈 События за {days} дн."]
             lines.extend(f"{label}: {counts.get(key, 0)}" for key, label in labels.items())
-            return bot.send_message(
-                chat_id, "\n".join(lines), reply_markup=dashboard_inline_keyboard()
-            )
+            return render(bot, chat_id, "\n".join(lines), reply_markup=dashboard_inline_keyboard())
         if command == "/summary":
-            return bot.send_message(
-                chat_id, build_daily_summary(chat_id), reply_markup=dashboard_inline_keyboard()
+            return render(
+                bot, chat_id, build_daily_summary(chat_id), reply_markup=dashboard_inline_keyboard()
             )
         if command == "/backup":
             return send_config_backup(bot, chat_id)
@@ -69,7 +71,7 @@ def handle_message(bot, message):
 
             def clear():
                 db.clear()
-                bot.send_message(chat_id, "✅ Таймеры удалены.")
+                render(bot, chat_id, "✅ Таймеры удалены.")
 
             return ask(bot, chat_id, "Удалить все таймеры игр?", clear)
         if command == "/reset_timer":
@@ -85,7 +87,8 @@ def handle_message(bot, message):
         fleet.show(bot, chat_id)
     elif text == "➕ Добавить бота":
         USER_WIZARD[chat_id] = {"mode": "add_bot", "step": "name"}
-        bot.send_message(
+        render(
+            bot,
             message.chat.id,
             "🆕 "
             + b("Добавление нового бота в ASF")
@@ -105,8 +108,8 @@ def handle_message(bot, message):
 
         def forward():
             reply = send_asf_command(cmd)
-            bot.reply_to(
-                message, c(escaped(html.unescape(reply), 3900)), reply_markup=main_keyboard()
+            render(
+                bot, chat_id, c(escaped(html.unescape(reply), 3900)), reply_markup=main_keyboard()
             )
 
         if text in QUICK_COMMANDS or cmd.lower().strip() in {"status", "stats", "help", "version"}:

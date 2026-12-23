@@ -55,10 +55,11 @@ def test_persistent_state(isolated):
         }
     assert {"events_log", "settings", "timers"} <= tables
     db.schedule(1, dict(bot="sample", app_id="42", title="demo", end_ts=2000000000))
+    assert db.settings()[1]["compact"] == 1
     db.change_setting(1, "compact")
     db.initialize()
     assert db.pending()[0]["bot"] == "sample"
-    assert db.settings()[1]["compact"] == 1
+    assert db.settings()[1]["compact"] == 0
 
 
 def test_fleet_pages(isolated):

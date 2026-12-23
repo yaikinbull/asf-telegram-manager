@@ -1,19 +1,16 @@
-from telebot import types
+from keyboards.main_kb import keyboard
+from services.games import GAMES
 
 
-def games_inline_keyboard():
-    ikb = types.InlineKeyboardMarkup(row_width=2)
-    ikb.add(
-        types.InlineKeyboardButton("🔫 Ready or Not", callback_data="game_ron"),
-        types.InlineKeyboardButton("🪝 Dead by Daylight", callback_data="game_dbd"),
-        types.InlineKeyboardButton("⚔️ Dota 2", callback_data="game_dota"),
-        types.InlineKeyboardButton("🌊 Subnautica", callback_data="game_subnautica"),
-        types.InlineKeyboardButton("👻 Phasmophobia", callback_data="game_phasma"),
-        types.InlineKeyboardButton("🔥 Крутить всё сразу", callback_data="game_all"),
-        types.InlineKeyboardButton("🔍 Поиск по названию", callback_data="search_game"),
-        types.InlineKeyboardButton("⏱ Стоп-таймер на игру", callback_data="set_game_goal"),
-        types.InlineKeyboardButton("🛑 Остановить игру", callback_data="game_stop"),
-        types.InlineKeyboardButton("🔄 Сменить аккаунт", callback_data="select_target"),
-        types.InlineKeyboardButton("⬅️ В панель", callback_data="view_status"),
+def games_inline_keyboard(back="home"):
+    return keyboard(
+        [("👤 Сменить аккаунт", "select_target")],
+        [("🔍 Поиск игры", "search_game"), ("⭐ Избранное", "favorites")],
+        [("⏱ Таймер", "set_game_goal"), ("🛑 Стоп", "game_stop")],
+        back=back,
     )
-    return ikb
+
+
+def favorites():
+    items = [(title, "game_" + key) for key, (title, _) in GAMES.items() if key != "stop"]
+    return keyboard(*[items[i : i + 2] for i in range(0, len(items), 2)], back="selected_games")

@@ -2,7 +2,7 @@ from hashlib import sha256
 
 from telebot import types
 
-from keyboards.main_kb import dashboard_inline_keyboard
+from keyboards.main_kb import footer, keyboard
 
 
 def button(text, data):
@@ -14,6 +14,8 @@ def key(name):
 
 
 def navigate(kb, mode, page, total):
+    if total <= 1:
+        return
     kb.row(
         button("⬅️ Назад", f"page:{mode}:{page - 1}" if page else "noop"),
         button(f"Стр. {page + 1}/{total}", "noop"),
@@ -21,7 +23,7 @@ def navigate(kb, mode, page, total):
     )
 
 
-def fleet_keyboard(mode, names, page, total, options):
+def fleet_keyboard(mode, names, page, total, options, labels=None):
     kb = types.InlineKeyboardMarkup(row_width=2)
     if mode == "target":
         kb.row(button("👥 Все боты (ASF)", "target_ASF"))
@@ -48,55 +50,48 @@ def fleet_keyboard(mode, names, page, total, options):
         elif mode == "target":
             kb.row(button("🤖 " + label, "account:target:" + ident))
         else:
-            kb.row(button("🤖 " + label, "account:menu:" + ident))
+            kb.row(button((labels or {}).get(name, "🤖 " + label), "account:menu:" + ident))
     navigate(kb, mode, page, total)
-    kb.row(
-        *(
-            button(
-                ("✓ " if options["bot_filter"] == value else "") + text, f"filter:{mode}:{value}"
-            )
-            for value, text in (("all", "Все"), ("farm", "Фармят"), ("paused", "Пауза / Оффлайн"))
-        )
-    )
-    kb.row(
-        button("🔍 Поиск бота", "search:" + mode),
-        button(
-            "Подробный вид" if options["compact"] else "Компактный вид", f"compact:{mode}:{page}"
-        ),
-    )
+    kb.row(button("🔍 Поиск", "search:" + mode), button("🎛 Фильтр", f"filters:{mode}:{page}"))
     if mode == "status":
-        for row in dashboard_inline_keyboard(include_search=False).keyboard:
-            kb.row(*row)
-    else:
-        kb.row(button("⬅️ Назад в панель", "view_status"))
-        if mode in ("power", "stealth"):
-            kb.row(button("⬅️ Назад", "view_sys"))
-    return kb
+        kb.row(button("➕ Добавить", "add"), button("👥 Все боты", "view_sys"))
+        return footer(kb)
+    return footer(kb, "games" if mode == "target" else "view_sys")
 
 
-def account_keyboard(ident):
-    kb = types.InlineKeyboardMarkup(row_width=2)
-    kb.add(
-        *(
-            button(text, f"account:{action}:{ident}")
-            for action, text in (
-                ("start", "▶️ Старт"),
-                ("stop", "⏹ Стоп"),
-                ("Invisible", "👻 Невидимка"),
-                ("Online", "🟢 В сети"),
-                ("target", "🎮 Выбрать игру"),
-            )
-        )
+def filters(mode, page, options):
+    rows = [
+        [(("✓ " if options["bot_filter"] == value else "") + name, f"filter:{mode}:{value}")]
+        for name, value in (("Все", "all"), ("Фармят", "farm"), ("Пауза / Оффлайн", "paused"))
+    ]
+    return keyboard(
+        *rows,
+        [("Подробный вид" if options["compact"] else "Компактный вид", f"compact:{mode}:{page}")],
+        back=f"page:{mode}:{page}",
     )
-    kb.row(button("⬅️ Назад", "view_status"))
-    return kb
+
+
+def account_keyboard(ident, online=True, paused=False, page=0):
+    def action(label, op):
+        return label, "account:" + op + ":" + ident
+
+    return keyboard(
+        [
+            action("▶️ Продолжить", "resume") if paused else action("⏸ Пауза", "pause"),
+            action("⏹ Стоп", "stop") if online else action("▶️ Старт", "start"),
+        ],
+        [action("🎮 Игры", "target"), action("⏱ Таймер", "timer")],
+        [action("👻 Невидимка", "Invisible"), action("🟢 В сети", "Online")],
+        [("🔐 Guard · все", "2fa_refresh")],
+        back=f"page:status:{page}",
+    )
 
 
 def twofa_inline_keyboard(page=0, total=1):
     kb = types.InlineKeyboardMarkup()
     navigate(kb, "codes", page, total)
     kb.row(button("🔄 Новый код", f"page:codes:{page}"), button("✅ Принять трейды", "2fa_ok"))
-    return kb
+    return footer(kb)
 
 
 def notification_keyboard(options):
@@ -107,5 +102,4 @@ def notification_keyboard(options):
         ("summary_interval", "Авто-сводка"),
     ):
         kb.row(button(("✅ " if options[field] else "❌ ") + text, "notify:" + field))
-    kb.row(button("⬅️ Назад", "view_status"))
-    return kb
+    return footer(kb, "settings")
