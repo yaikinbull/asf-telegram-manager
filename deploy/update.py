@@ -1,5 +1,4 @@
 """Stage immutable releases and switch only the Telegram systemd service."""
-import os
 from pathlib import Path
 import shutil
 import subprocess

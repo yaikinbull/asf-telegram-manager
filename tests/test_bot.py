@@ -3,6 +3,7 @@
 import os
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import Mock, patch
@@ -47,9 +48,11 @@ class BotTests(unittest.TestCase):
         self.callback = main.admin_only(self.bot, main.handle_callbacks, callback=True)
         self.user = NS(id=2)
         self.msg = NS(from_user=self.user, chat=self.user, message_id=77)
-        self.post = self.enterContext(patch("requests.post", return_value=Mock(status_code=200)))
+        mocks = ExitStack()
+        self.addCleanup(mocks.close)
+        self.post = mocks.enter_context(patch("requests.post", return_value=Mock(status_code=200)))
         self.post.return_value.json.return_value = {"Result": "OK"}
-        self.get = self.enterContext(patch("requests.get", return_value=Mock(status_code=200)))
+        self.get = mocks.enter_context(patch("requests.get", return_value=Mock(status_code=200)))
         self.get.return_value.json.return_value = {"Result": {}}
 
     def send(self, text):
@@ -64,13 +67,12 @@ class BotTests(unittest.TestCase):
 
     def test_registration(self):
         client = main.telebot.TeleBot("1:example", threaded=False)
-        with (
-            patch.object(main.telebot, "TeleBot", return_value=client),
-            patch.object(client, "set_my_commands") as register,
-            patch.object(client, "infinity_polling", side_effect=SystemExit),
-            patch.object(main.threading, "Thread"),
-            self.assertRaises(SystemExit),
-        ):
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(main.telebot, "TeleBot", return_value=client))
+            register = stack.enter_context(patch.object(client, "set_my_commands"))
+            stack.enter_context(patch.object(client, "infinity_polling", side_effect=SystemExit))
+            stack.enter_context(patch.object(main.threading, "Thread"))
+            stack.enter_context(self.assertRaises(SystemExit))
             main.main()
         self.assertEqual(len(client.message_handlers), 1)
         self.assertEqual(len(client.callback_query_handlers), 1)
@@ -227,10 +229,9 @@ class BotTests(unittest.TestCase):
                 )
             )
             (accounts / "legacy.json").write_text("{}")
-            with (
-                patch.object(db, "GOALS_FILE", legacy),
-                patch.object(db, "DB_PATH", Path(tmp) / "data/bot.db"),
-            ):
+            with ExitStack() as stack:
+                stack.enter_context(patch.object(db, "GOALS_FILE", legacy))
+                stack.enter_context(patch.object(db, "DB_PATH", Path(tmp) / "data/bot.db"))
                 db.initialize()
                 with db.connection() as conn:
                     conn.execute(
@@ -304,11 +305,14 @@ with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.tele
 
         from services import logging_setup
 
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            patch.object(logging_setup, "LOG_DIR", Path(tmp)),
-            patch.object(logging_setup.logging, "getLogger", return_value=logging.Logger("test")),
-        ):
+        with ExitStack() as stack:
+            tmp = stack.enter_context(tempfile.TemporaryDirectory())
+            stack.enter_context(patch.object(logging_setup, "LOG_DIR", Path(tmp)))
+            stack.enter_context(
+                patch.object(
+                    logging_setup.logging, "getLogger", return_value=logging.Logger("test")
+                )
+            )
             logger = logging_setup.setup_logging()
             handler = next(h for h in logger.handlers if isinstance(h, RotatingFileHandler))
             try:
@@ -407,10 +411,9 @@ with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.tele
         self.assertEqual(text.count("sample"), 3)
 
     def test_old_settings(self):
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            patch.object(db, "DB_PATH", Path(tmp) / "test.db"),
-        ):
+        with ExitStack() as stack:
+            tmp = stack.enter_context(tempfile.TemporaryDirectory())
+            stack.enter_context(patch.object(db, "DB_PATH", Path(tmp) / "test.db"))
             with db.connection() as conn:
                 conn.execute(
                     "CREATE TABLE settings(chat_id INTEGER PRIMARY KEY, summary_interval INTEGER,next_summary REAL,notify_disconnect INTEGER,compact INTEGER)"
@@ -452,10 +455,9 @@ with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.tele
         self.get.assert_called_once()
 
     def test_notification_routing(self):
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            patch.object(db, "DB_PATH", Path(tmp) / "test.db"),
-        ):
+        with ExitStack() as stack:
+            tmp = stack.enter_context(tempfile.TemporaryDirectory())
+            stack.enter_context(patch.object(db, "DB_PATH", Path(tmp) / "test.db"))
             db.initialize()
             db.change_setting(1, "notify_ipc")
             db.change_setting(2, "notify_ipc")

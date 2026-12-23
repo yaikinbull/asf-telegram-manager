@@ -25,7 +25,7 @@ def select_target(bot, call):
 def set_target(bot, call):
     chat_id, msg_id = call.message.chat.id, call.message.message_id
     data = call.data
-    t_bot = data.removeprefix("target_")
+    t_bot = data[len("target_") :]
     if t_bot != "ASF" and t_bot not in get_bot_names():
         bot.answer_callback_query(call.id, "Аккаунт недоступен")
         return

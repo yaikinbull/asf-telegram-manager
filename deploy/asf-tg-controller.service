@@ -1,0 +1,19 @@
+[Unit]
+Description=ASF Telegram Controller
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/var/lib/asf-tg-controller/current
+ExecStart=/var/lib/asf-tg-controller/current/venv/bin/python -u main.py
+Restart=always
+RestartSec=5
+TimeoutStopSec=90
+UMask=0077
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

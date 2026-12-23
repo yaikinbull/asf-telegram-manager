@@ -14,3 +14,12 @@ logs/
 *.sqlite3
 *.db-*
 *.sqlite3-*
+
+.pytest_cache/
+.ruff_cache/
+.venv/
+
+*.[mM][aA][fF]ile
+*.sqlite
+.env.*
+!.env.example
