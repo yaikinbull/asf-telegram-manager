@@ -1,5 +1,7 @@
 # ASF Telegram Manager
 
+Стабильные версии публикуются в `main`. Для разработки и проверки изменений используется `dev`.
+
 Управляйте ArchiSteamFarm (ASF) на Linux из личного чата с Telegram-ботом. Один экземпляр контроллера обслуживает одну установку ASF.
 
 - **Ферма на 100+ аккаунтов.** Статусы, поиск по имени или логину, фильтры, компактный режим и страницы по 10 аккаунтов.
@@ -34,7 +36,7 @@
 Войдите как root или выполните `sudo -i`. Если Git отсутствует, сначала выполните `apt-get update && apt-get install -y git`. Получите чистый клон клиентской ветки. Для закрытого репозитория предварительно настройте доступ на чтение.
 
 ```bash
-git clone --branch release/linux-installer --single-branch https://github.com/yaikinbull/asf-telegram-manager.git /opt/asf-tg-controller
+git clone --branch main --single-branch https://github.com/yaikinbull/asf-telegram-manager.git /opt/asf-tg-controller
 cd /opt/asf-tg-controller
 ```
 

@@ -9,7 +9,7 @@ APP = Path("/root/asf-tg")
 ROOT = Path("/var/lib/asf-tg-update")
 DROP = Path("/etc/systemd/system/asf-tg.service.d/90-auto-update.conf")
 URL = "https://github.com/yaikinbull/asf-telegram-manager.git"
-BRANCH = "codex/modular-bot"
+BRANCH = "main"
 UNIT = "asf-tg.service"
 
 
