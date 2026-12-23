@@ -1,8 +1,8 @@
-from handlers import bots, games
-from handlers.common import render
-from handlers.fleet import search_result
-from handlers.state import USER_WIZARD
-from keyboards.main_kb import main_keyboard
+from app.handlers import bots, games
+from app.handlers.common import render
+from app.handlers.fleet import search_result
+from app.handlers.state import USER_WIZARD
+from app.keyboards.main_kb import main_keyboard
 
 
 def process_wizard(bot, message):

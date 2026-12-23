@@ -1,16 +1,16 @@
 from copy import copy
 from types import SimpleNamespace
 
-from database import db
-from formatting import escaped
-from handlers import bots, dashboard, fleet, games, system
-from handlers.common import current, remember, render
-from handlers.confirmation import STALE, resolve
-from handlers.start import handle_message
-from handlers.state import TARGET_BOT, USER_WIZARD
-from keyboards.games_kb import favorites, games_inline_keyboard
-from keyboards.main_kb import keyboard, settings_keyboard
-from services.games import GAMES
+from app.database import db
+from app.formatting import escaped
+from app.handlers import bots, dashboard, fleet, games, system
+from app.handlers.common import current, remember, render
+from app.handlers.confirmation import STALE, resolve
+from app.handlers.start import handle_message
+from app.handlers.state import TARGET_BOT, USER_WIZARD
+from app.keyboards.games_kb import favorites, games_inline_keyboard
+from app.keyboards.main_kb import keyboard, settings_keyboard
+from app.services.games import GAMES
 
 
 def handle_callbacks(bot, call):

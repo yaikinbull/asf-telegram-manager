@@ -1,7 +1,7 @@
-from handlers import fleet
-from handlers.common import safe_edit
-from keyboards.main_kb import dashboard_inline_keyboard
-from services.monitor import build_daily_summary
+from app.handlers import fleet
+from app.handlers.common import safe_edit
+from app.keyboards.main_kb import dashboard_inline_keyboard
+from app.services.monitor import build_daily_summary
 
 
 def view_status(bot, call):
@@ -19,11 +19,11 @@ def view_summary(bot, call):
 def home(bot, uid, replace=False):
     from time import strftime
 
-    from handlers.common import render
-    from keyboards.main_kb import main_keyboard
-    from services.asf_api import IPCError, fetch_bots
-    from services.fleet import flags
-    from services.system_ops import brief_stats
+    from app.handlers.common import render
+    from app.keyboards.main_kb import main_keyboard
+    from app.services.asf_api import IPCError, fetch_bots
+    from app.services.fleet import flags
+    from app.services.system_ops import brief_stats
 
     try:
         accounts = fetch_bots()

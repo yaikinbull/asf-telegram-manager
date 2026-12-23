@@ -3,14 +3,14 @@ import html
 import logging
 import time
 
-from config import ADMIN_IDS, OWNER_ID, START_TIME_FILE
-from database import db
-from formatting import b, c, escaped, it
-from keyboards.main_kb import dashboard_inline_keyboard
-from services.accounts import update_idle_config
-from services.asf_api import IPCError, Rejected, execute, fetch_bots
-from services.fleet import select, status
-from services.storage import changes
+from app.config import ADMIN_IDS, OWNER_ID, START_TIME_FILE
+from app.database import db
+from app.formatting import b, c, escaped, it
+from app.keyboards.main_kb import dashboard_inline_keyboard
+from app.services.accounts import update_idle_config
+from app.services.asf_api import IPCError, Rejected, execute, fetch_bots
+from app.services.fleet import select, status
+from app.services.storage import changes
 
 log = logging.getLogger("asf_manager")
 

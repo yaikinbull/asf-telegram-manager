@@ -6,9 +6,9 @@ from types import SimpleNamespace
 
 from telebot.types import ReplyKeyboardRemove
 
-from database import db
-from handlers.state import USER_WIZARD
-from keyboards.main_kb import cancel_wizard_keyboard, keyboard
+from app.database import db
+from app.handlers.state import USER_WIZARD
+from app.keyboards.main_kb import cancel_wizard_keyboard, keyboard
 
 _expiry = {}
 

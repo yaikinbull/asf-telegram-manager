@@ -2,9 +2,9 @@ import datetime
 import json
 from pathlib import Path
 
-from config import ASF_CONFIG_DIR
-from formatting import b, c, escaped, it
-from services.games import GAMES
+from app.config import ASF_CONFIG_DIR
+from app.formatting import b, c, escaped, it
+from app.services.games import GAMES
 
 SIZE = 10
 TITLES = {aid: title for title, aid in GAMES.values() if aid != "0" and "," not in aid}
@@ -107,7 +107,7 @@ def status(result, names, compact):
 def idle_title(app_id, lookup=False):
     from requests import RequestException
 
-    from services.games import app_title
+    from app.services.games import app_title
 
     aid = str(app_id)
     if lookup and aid.isdecimal() and aid not in TITLES:

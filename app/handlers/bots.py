@@ -1,21 +1,21 @@
 import html
 import os
 
-from config import ASF_CONFIG_DIR
-from formatting import b, c, escaped
-from handlers import fleet
-from handlers.common import render, safe_edit
-from handlers.state import USER_WIZARD
-from keyboards.bots_kb import (
+from app.config import ASF_CONFIG_DIR
+from app.formatting import b, c, escaped
+from app.handlers import fleet
+from app.handlers.common import render, safe_edit
+from app.handlers.state import USER_WIZARD
+from app.keyboards.bots_kb import (
     account_keyboard,
     key,
     twofa_inline_keyboard,
 )
-from keyboards.main_kb import main_keyboard
-from keyboards.system_kb import sys_inline_keyboard
-from services.accounts import get_master_steamid
-from services.asf_api import IPCError, execute, send_asf_command
-from services.storage import changes, write_json
+from app.keyboards.main_kb import main_keyboard
+from app.keyboards.system_kb import sys_inline_keyboard
+from app.services.accounts import get_master_steamid
+from app.services.asf_api import IPCError, execute, send_asf_command
+from app.services.storage import changes, write_json
 
 
 def power_menu(bot, call):

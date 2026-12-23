@@ -3,18 +3,18 @@ import html
 import math
 import time
 
-from database import db
-from formatting import b, c, escaped
-from handlers import fleet
-from handlers.common import render, safe_edit
-from handlers.confirmation import ask
-from handlers.state import TARGET_BOT, USER_WIZARD
-from keyboards.bots_kb import key as account_key
-from keyboards.games_kb import games_inline_keyboard
-from keyboards.main_kb import cancel_wizard_keyboard, main_keyboard
-from services.accounts import get_bot_names, update_idle_config
-from services.asf_api import execute
-from services.games import GAMES, search_steam_app
+from app.database import db
+from app.formatting import b, c, escaped
+from app.handlers import fleet
+from app.handlers.common import render, safe_edit
+from app.handlers.confirmation import ask
+from app.handlers.state import TARGET_BOT, USER_WIZARD
+from app.keyboards.bots_kb import key as account_key
+from app.keyboards.games_kb import games_inline_keyboard
+from app.keyboards.main_kb import cancel_wizard_keyboard, main_keyboard
+from app.services.accounts import get_bot_names, update_idle_config
+from app.services.asf_api import execute
+from app.services.games import GAMES, search_steam_app
 
 
 def select_target(bot, call):

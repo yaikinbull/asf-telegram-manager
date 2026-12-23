@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
-load_dotenv(Path(__file__).with_name(".env"), interpolate=False)
+load_dotenv(Path(__file__).resolve().parents[1] / ".env", interpolate=False)
 
 BASE_DIR = Path(os.getenv("BASE_DIR", "/root/asf-tg"))
 START_TIME_FILE = BASE_DIR / "farm_start.txt"

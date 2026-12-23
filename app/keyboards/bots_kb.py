@@ -2,7 +2,7 @@ from hashlib import sha256
 
 from telebot import types
 
-from keyboards.main_kb import footer, keyboard
+from app.keyboards.main_kb import footer, keyboard
 
 
 def button(text, data):

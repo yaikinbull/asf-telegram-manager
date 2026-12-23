@@ -7,7 +7,7 @@ import time
 from contextlib import closing, contextmanager
 from datetime import datetime
 
-from config import ADMIN_IDS, DB_PATH, GOALS_FILE, OWNER_ID
+from app.config import ADMIN_IDS, DB_PATH, GOALS_FILE, OWNER_ID
 
 
 @contextmanager

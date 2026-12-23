@@ -1,8 +1,8 @@
 import json
 import os
 
-from config import ASF_CONFIG_DIR
-from services.storage import write_json
+from app.config import ASF_CONFIG_DIR
+from app.services.storage import write_json
 
 
 def get_bot_names():

@@ -1,11 +1,11 @@
 import html
 import time
 
-from database import db
-from formatting import c, escaped
-from handlers.common import expire_guard, render, safe_edit
-from handlers.state import ADMIN_LOCKS, LIST_PAGE, USER_WIZARD
-from keyboards.bots_kb import (
+from app.database import db
+from app.formatting import c, escaped
+from app.handlers.common import expire_guard, render, safe_edit
+from app.handlers.state import ADMIN_LOCKS, LIST_PAGE, USER_WIZARD
+from app.keyboards.bots_kb import (
     account_keyboard,
     filters,
     fleet_keyboard,
@@ -14,14 +14,14 @@ from keyboards.bots_kb import (
     notification_keyboard,
     twofa_inline_keyboard,
 )
-from keyboards.main_kb import (
+from app.keyboards.main_kb import (
     cancel_wizard_keyboard,
     dashboard_inline_keyboard,
     keyboard,
 )
-from services.accounts import get_bot_names
-from services.asf_api import IPCError, fetch_bots, send_asf_command
-from services.fleet import flags, idle_title, page_of, select, status
+from app.services.accounts import get_bot_names
+from app.services.asf_api import IPCError, fetch_bots, send_asf_command
+from app.services.fleet import flags, idle_title, page_of, select, status
 
 HEADINGS = {
     "target": "👤 <b>Выберите аккаунт:</b>",
@@ -150,7 +150,7 @@ def route(bot, call):
             text += "Нет активных таймеров."
         kb = keyboard([("➕ Таймер", "games"), ("Очистить", "clear")], back=None)
         navigate(kb, "timers", page, total)
-        from keyboards.main_kb import footer
+        from app.keyboards.main_kb import footer
 
         footer(kb)
         return safe_edit(bot, uid, mid, text, kb)

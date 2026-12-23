@@ -2,7 +2,7 @@ import logging
 import sys
 from logging.handlers import RotatingFileHandler
 
-from config import LOG_DIR
+from app.config import LOG_DIR
 
 
 def setup_logging():

@@ -1,4 +1,4 @@
-from keyboards.main_kb import keyboard
+from app.keyboards.main_kb import keyboard
 
 
 def sys_inline_keyboard():

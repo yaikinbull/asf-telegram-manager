@@ -1,22 +1,22 @@
 import html
 
-from database import db
-from formatting import b, c, escaped
-from handlers import dashboard, fleet
-from handlers.common import render
-from handlers.confirmation import ask
-from handlers.state import USER_WIZARD
-from handlers.system import reset_timer
-from handlers.wizard import process_wizard
-from keyboards.main_kb import (
+from app.database import db
+from app.formatting import b, c, escaped
+from app.handlers import dashboard, fleet
+from app.handlers.common import render
+from app.handlers.confirmation import ask
+from app.handlers.state import USER_WIZARD
+from app.handlers.system import reset_timer
+from app.handlers.wizard import process_wizard
+from app.keyboards.main_kb import (
     cancel_wizard_keyboard,
     dashboard_inline_keyboard,
     keyboard,
     main_keyboard,
 )
-from services.asf_api import send_asf_command
-from services.monitor import build_daily_summary
-from services.system_ops import send_config_backup
+from app.services.asf_api import send_asf_command
+from app.services.monitor import build_daily_summary
+from app.services.system_ops import send_config_backup
 
 QUICK_COMMANDS = {"⏸ Пауза фарма": "pause ASF", "▶️ Возобновить фарм": "resume ASF"}
 

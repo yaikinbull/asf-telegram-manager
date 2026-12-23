@@ -27,7 +27,7 @@ prepare_release() {
     local previous=${1:-}
     release=$(mktemp -d "$state/releases/release-XXXXXXXX")
     git rev-parse HEAD > "$release/revision"
-    git archive HEAD -- '*.py' requirements.txt | tar -xf - -C "$release"
+    git archive HEAD -- app main.py bot.py requirements.txt | tar -xf - -C "$release"
     ln -s "$state/.env" "$release/.env"
     if [[ -n $previous && -x $previous/venv/bin/python ]] &&
         cmp -s "$previous/requirements.txt" "$release/requirements.txt"; then
@@ -40,7 +40,7 @@ prepare_release() {
         cd "$release"
         venv/bin/python -m pip check
         venv/bin/python -m compileall -q -x '/venv/' .
-        venv/bin/python -c 'import main; assert callable(main.main)'
+        venv/bin/python -c 'import main, app.main; assert main.main is app.main.main'
     )
 }
 

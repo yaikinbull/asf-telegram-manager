@@ -16,7 +16,7 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("BOT_TOKEN", "1:fixture")
     monkeypatch.setenv("ADMIN_IDS", "1")
     monkeypatch.setenv("ASF_IPC_PASSWORD", "fixture")
-    from database import db
+    from app.database import db
 
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "data" / "bot.db")
     monkeypatch.setattr(db, "GOALS_FILE", tmp_path / "game_goals.json")
@@ -26,7 +26,7 @@ def isolated(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("response", ["success", "unauthorized", "offline"])
 def test_ipc(isolated, monkeypatch, response):
-    from services import asf_api
+    from app.services import asf_api
 
     request = Mock()
     request.return_value.status_code = 401 if response == "unauthorized" else 200
@@ -63,7 +63,7 @@ def test_persistent_state(isolated):
 
 
 def test_fleet_pages(isolated):
-    from services.fleet import select, status
+    from app.services.fleet import select, status
 
     result = {f"bot_{i:03d}*<&>": {} for i in range(121)}
     seen = []
@@ -86,3 +86,17 @@ def test_env_exclusive(tmp_path):
     with pytest.raises(FileExistsError):
         save(tmp_path, {})
     assert dotenv_values(env, interpolate=False)["ASF_IPC_PASSWORD"] == values["ASF_IPC_PASSWORD"]
+
+
+@pytest.mark.parametrize("entry", ["main.py", "bot.py", "app"])
+def test_launchers(entry, isolated, monkeypatch):
+    import runpy
+    from app import main
+
+    launch = Mock()
+    monkeypatch.setattr(main, "main", launch)
+    if entry == "app":
+        runpy.run_module("app", run_name="__main__")
+    else:
+        runpy.run_path(entry, run_name="__main__")
+    launch.assert_called_once_with()

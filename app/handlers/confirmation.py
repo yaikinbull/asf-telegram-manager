@@ -1,9 +1,9 @@
 from secrets import token_hex
 from time import monotonic
 
-from handlers.common import current, render, safe_edit
-from keyboards.system_kb import confirm_keyboard
-from services.storage import changes
+from app.handlers.common import current, render, safe_edit
+from app.keyboards.system_kb import confirm_keyboard
+from app.services.storage import changes
 
 # Access is serialized by the per-admin dispatch lock.
 _pending = {}

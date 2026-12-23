@@ -1,5 +1,5 @@
-from keyboards.main_kb import keyboard
-from services.games import GAMES
+from app.keyboards.main_kb import keyboard
+from app.services.games import GAMES
 
 
 def games_inline_keyboard(back="home"):

@@ -28,10 +28,10 @@ with patch.dict(
         ASF_IPC_URL="http://localhost:1242",
     ),
 ):
-    import main
-    from database import db
-    from handlers import confirmation, state
-    from services import asf_api, monitor
+    from app import main
+    from app.database import db
+    from app.handlers import confirmation, state
+    from app.services import asf_api, monitor
 
 
 class BotTests(unittest.TestCase):
@@ -40,7 +40,7 @@ class BotTests(unittest.TestCase):
         db.initialize()
         with db.connection() as conn:
             conn.execute("DELETE FROM metadata WHERE key LIKE 'panel:%'")
-        from handlers.common import cancel_expiry
+        from app.handlers.common import cancel_expiry
 
         self.addCleanup(cancel_expiry, 2)
         confirmation._pending.clear()
@@ -123,7 +123,7 @@ class BotTests(unittest.TestCase):
         self.click(token)
         self.post.assert_called_once()
 
-    @patch("handlers.system.reboot_server")
+    @patch("app.handlers.system.reboot_server")
     def test_cancel(self, reboot):
         self.click("ask_reboot")
         token = self.yes()
@@ -161,7 +161,7 @@ class BotTests(unittest.TestCase):
         self.click(token)
         self.assertEqual(len(db.pending()), 1)
         self.post.assert_called_once()
-        with patch("services.monitor.time.time", return_value=10**10):
+        with patch("app.services.monitor.time.time", return_value=10**10):
             self.post.side_effect = requests.ConnectionError("private")
             with self.assertRaises(asf_api.IPCError):
                 monitor.expire_goals(self.bot)
@@ -213,8 +213,9 @@ class BotTests(unittest.TestCase):
     def test_credentials(self):
         import runpy
 
-        config = root / "config.py"
-        config.write_bytes(Path("config.py").read_bytes())
+        config = root / "app" / "config.py"
+        config.parent.mkdir(exist_ok=True)
+        config.write_bytes(Path("app/config.py").read_bytes())
         (root / "secrets.json").write_text('{"OWNER_ID":7,"TG_TOKEN":"test","ASF_PASS":"sample"}')
         with patch.dict(os.environ, {"BASE_DIR": str(root)}, clear=True):
             self.assertEqual(runpy.run_path(str(config))["ADMIN_IDS"], (7,))
@@ -297,10 +298,10 @@ class BotTests(unittest.TestCase):
             script = """
 import os,signal
 from unittest.mock import patch
-import main
+from app import main
 def terminate(*args,**kwargs):
     os.kill(os.getpid(),signal.SIGTERM)
-with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.telebot.TeleBot,'infinity_polling',terminate),patch('services.monitor.fetch_bots',return_value={}):
+with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.telebot.TeleBot,'infinity_polling',terminate),patch('app.services.monitor.fetch_bots',return_value={}):
     main.main()
 """
             result = subprocess.run(
@@ -318,7 +319,7 @@ with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.tele
         import logging
         from logging.handlers import RotatingFileHandler
 
-        from services import logging_setup
+        from app.services import logging_setup
 
         with ExitStack() as stack:
             tmp = stack.enter_context(tempfile.TemporaryDirectory())
@@ -342,8 +343,8 @@ with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.tele
     def test_large_fleet(self):
         from xml.etree import ElementTree
 
-        from keyboards.bots_kb import fleet_keyboard
-        from services.fleet import select, status
+        from app.keyboards.bots_kb import fleet_keyboard
+        from app.services.fleet import select, status
 
         fleet = {
             f"{i:03d}_*<>&" + ("Ф" * 80): {
@@ -399,7 +400,7 @@ with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.tele
         self.assertIn("unit_090", self.labels())
 
     def test_find_login(self):
-        from handlers import fleet
+        from app.handlers import fleet
 
         self.addCleanup(fleet._search.clear)
         (accounts / "named_1.json").write_text('{"SteamLogin":"FindMe123"}')
@@ -460,7 +461,7 @@ with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.tele
             self.assertEqual(db.settings()[1]["summary_interval"], 7200)
 
     def test_game_cache(self):
-        from services.games import _lookup, search_steam_app
+        from app.services.games import _lookup, search_steam_app
 
         _lookup.cache_clear()
         self.get.return_value.json.return_value = {"items": [{"id": 123, "name": "Test"}]}
@@ -562,7 +563,7 @@ with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.tele
         self.bot.edit_message_text.side_effect = Exception("Bad Request: message to edit not found")
         self.bot.send_message.return_value.message_id = 101
         self.send("/status")
-        from handlers.common import current
+        from app.handlers.common import current
 
         self.assertEqual(current(2), 101)
 
@@ -583,7 +584,7 @@ with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.tele
         self.post.assert_called_once()
 
     def test_guard_cleanup(self):
-        with patch("handlers.common.Timer") as timer:
+        with patch("app.handlers.common.Timer") as timer:
             self.send("🔐 Код 2FA")
             self.assertIn("Steam Guard", self.panel()[0])
             timer.call_args.args[1]()
@@ -594,14 +595,14 @@ with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.tele
             self.assertIn("Настройки", self.panel()[0])
 
     def test_idle_title(self):
-        from services.fleet import TITLES
-        from services.games import app_title
+        from app.services.fleet import TITLES
+        from app.services.games import app_title
 
         self.addCleanup(TITLES.pop, "12130", None)
         self.addCleanup(app_title.cache_clear)
-        with patch("services.games.requests.get") as get:
+        with patch("app.services.games.requests.get") as get:
             get.return_value.json.return_value = {"12130": {"data": {"name": "Sample & Co"}}}
-            from services.fleet import idle_title
+            from app.services.fleet import idle_title
 
             self.assertEqual(idle_title(12130, lookup=True), "Sample & Co")
             self.assertEqual(idle_title(12130), "Sample & Co")

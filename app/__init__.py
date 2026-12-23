@@ -1,0 +1,1 @@
+"""ASF Telegram Manager."""

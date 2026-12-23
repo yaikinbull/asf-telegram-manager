@@ -1,17 +1,17 @@
 import time
 
-from config import START_TIME_FILE
-from formatting import b, c
-from handlers.common import render, safe_edit
-from handlers.confirmation import ask
-from keyboards.system_kb import server_keyboard, sys_inline_keyboard
-from services.system_ops import get_server_stats, reboot_server, restart_asf
+from app.config import START_TIME_FILE
+from app.formatting import b, c
+from app.handlers.common import render, safe_edit
+from app.handlers.confirmation import ask
+from app.keyboards.system_kb import server_keyboard, sys_inline_keyboard
+from app.services.system_ops import get_server_stats, reboot_server, restart_asf
 
 
 def view_server(bot, call):
     chat_id, msg_id = call.message.chat.id, call.message.message_id
     bot.answer_callback_query(call.id, "Проверяю сервер...")
-    from services.asf_api import IPCError, fetch_bots
+    from app.services.asf_api import IPCError, fetch_bots
 
     try:
         fetch_bots()

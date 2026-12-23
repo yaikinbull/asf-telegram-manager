@@ -2,7 +2,7 @@ import html
 
 import requests
 
-from config import ASF_BOT_URL, ASF_CMD_URL, ASF_IPC_PASSWORD, BOT_TOKEN
+from app.config import ASF_BOT_URL, ASF_CMD_URL, ASF_IPC_PASSWORD, BOT_TOKEN
 
 
 class IPCError(Exception):

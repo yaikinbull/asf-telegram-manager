@@ -1,8 +1,8 @@
-from config import ADMIN_IDS
-from handlers.common import remove, render
-from handlers.confirmation import invalidate
-from handlers.state import ADMIN_LOCKS, USER_WIZARD
-from services.asf_api import IPCError
+from app.config import ADMIN_IDS
+from app.handlers.common import remove, render
+from app.handlers.confirmation import invalidate
+from app.handlers.state import ADMIN_LOCKS, USER_WIZARD
+from app.services.asf_api import IPCError
 
 
 def admin_only(bot, handler, *, callback=False):

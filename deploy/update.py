@@ -33,7 +33,7 @@ def stage(release, sha):
     python = release / "venv/bin/python"
     run(python, "-m", "pip", "install", "-r", "requirements.txt", cwd=code)
     run(python, "-m", "compileall", "-q", ".", cwd=code)
-    run(python, "-c", "import main; assert callable(main.main)", cwd=code)
+    run(python, "-c", "import main, app.main; assert main.main is app.main.main", cwd=code)
     (release / "revision").write_text(sha)
 
 
