@@ -1,0 +1,42 @@
+"""Deployment settings. Environment variables take precedence over .env."""
+
+import json
+import os
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).with_name(".env"), interpolate=False)
+
+BASE_DIR = Path(os.getenv("BASE_DIR", "/root/asf-tg"))
+START_TIME_FILE = BASE_DIR / "farm_start.txt"
+GOALS_FILE = BASE_DIR / "game_goals.json"
+ASF_CONFIG_DIR = os.getenv("ASF_CONFIG_DIR", "/root/asf/config")
+BACKUP_DIR = os.getenv("BACKUP_DIR", "/tmp")
+ASF_IPC_URL = os.getenv("ASF_IPC_URL", "http://127.0.0.1:1242").rstrip("/")
+_url = urlsplit(ASF_IPC_URL)
+if _url.scheme not in ("http", "https") or not _url.hostname:
+    raise ValueError("ASF_IPC_URL must be an HTTP(S) URL")
+ASF_CMD_URL = f"{ASF_IPC_URL}/Api/Command"
+ASF_BOT_URL = f"{ASF_IPC_URL}/Api/Bot/ASF"
+
+
+def _credentials():
+    keys = ("BOT_TOKEN", "ADMIN_IDS", "ASF_IPC_PASSWORD")
+    legacy = BASE_DIR / "secrets.json"
+    if not any(key in os.environ for key in keys) and legacy.is_file():
+        with legacy.open(encoding="utf-8") as file:
+            data = json.load(file)
+        return data["TG_TOKEN"], int(data["OWNER_ID"]), data["ASF_PASS"]
+
+    missing = [key for key in keys if not os.getenv(key, "").strip()]
+    if missing:
+        raise ValueError("Missing required settings: " + ", ".join(missing))
+    owner = os.environ["ADMIN_IDS"].strip()
+    if not owner.isdecimal() or int(owner) == 0:
+        raise ValueError("ADMIN_IDS must contain a single positive Telegram user ID")
+    return os.environ["BOT_TOKEN"], int(owner), os.environ["ASF_IPC_PASSWORD"]
+
+
+BOT_TOKEN, OWNER_ID, ASF_IPC_PASSWORD = _credentials()

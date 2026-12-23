@@ -1,0 +1,19 @@
+from config import OWNER_ID
+from handlers import bots, games
+from handlers.state import USER_WIZARD
+from keyboards.main_kb import main_keyboard
+
+
+def process_wizard(bot, message):
+    chat_id, text = message.chat.id, message.text.strip()
+    if text == "❌ Отмена":
+        USER_WIZARD.pop(OWNER_ID, None)
+        bot.send_message(chat_id, "❌ Действие отменено.", reply_markup=main_keyboard())
+        return
+    state = USER_WIZARD[OWNER_ID]
+    mode = state.get("mode", "add_bot")
+
+    if mode in ("game_goal", "game_search"):
+        games.process_game(bot, chat_id, text, state, mode)
+    else:
+        bots.process_account(bot, message, chat_id, text, state)

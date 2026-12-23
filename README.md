@@ -18,21 +18,21 @@ A Telegram bot for remotely managing an **ArchiSteamFarm (ASF)** instance and mo
 
 ## Quick Start
 
-1. Clone the repository and set up a virtual environment:
-   ```bash
-   git clone https://github.com
-   cd asf-telegram-manager
-   python3 -m venv venv
-   ./venv/bin/pip install -r requirements.txt
-   ```
+From the repository root, create a virtual environment and install dependencies:
 
-2. Copy the configuration template and fill in your credentials:
-   ```bash
-   cp secrets.example.json secrets.json
-   nano secrets.json
-   ```
+```bash
+python3 -m venv venv
+./venv/bin/pip install -r requirements.txt
+cp -n .env.example .env
+```
 
-3. Run the bot:
-   ```bash
-   ./venv/bin/python bot.py
-   ```
+Edit `.env` next to `config.py`. Set `BOT_TOKEN`, `ADMIN_IDS` (one numeric Telegram owner ID), and `ASF_IPC_PASSWORD`. Exported environment variables override the file.
+
+- `ASF_IPC_URL` is the IPC base URL without `/Api` (default `http://127.0.0.1:1242`).
+- `ASF_CONFIG_DIR` points to the ASF configuration directory (default `/root/asf/config`).
+- `BASE_DIR` holds the existing `farm_start.txt` and `game_goals.json` (default `/root/asf-tg`). For a fresh install, set it to an existing writable directory.
+- `BACKUP_DIR` is the existing writable directory for temporary archives (default `/tmp`).
+
+Run `./venv/bin/python main.py`. The original `bot.py` entry point also works.
+
+Existing installations can keep using `BASE_DIR/secrets.json` with `TG_TOKEN`, `OWNER_ID` and `ASF_PASS` if none of the three credential variables are defined. Skip copying the template in that case.

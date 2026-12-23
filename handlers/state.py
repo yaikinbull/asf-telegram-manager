@@ -1,0 +1,2 @@
+USER_WIZARD = {}
+TARGET_BOT = {}
