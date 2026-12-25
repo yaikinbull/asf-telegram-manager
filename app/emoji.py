@@ -81,6 +81,28 @@ def _style(button):
     return None
 
 
+_MOTION = json.loads(
+    (Path(__file__).parent / "assets" / "motion_buttons.json").read_text(encoding="utf-8")
+)
+_ACTIONS = {
+    "group": "groups",
+    "new": "➕",
+    "edit": "📝",
+    "pause": "⏸",
+    "resume": "▶",
+    "cancel": "⏹",
+}
+
+
+def motion_button(action):
+    parts = action.split(":")
+    if parts[0] == "tools" and len(parts) > 1:
+        key = _ACTIONS.get(parts[1], parts[1])
+        return _MOTION.get(key) or _ICONS.get(key, (None, None))[1]
+    if parts[0] == "fx" and parts[-1] in ("snow", "sparks"):
+        return _MOTION[parts[-1]]
+
+
 def keyboard(markup, ids=_IDS, colors=True):
     if not markup:
         return None
@@ -95,6 +117,13 @@ def keyboard(markup, ids=_IDS, colors=True):
                 glyph, label = "➡", "Вперёд"
             icon = _ICONS.get(glyph.rstrip("\ufe0f"))
             ident = ids[icon[0]] if ids and icon and label.strip() else None
+            if ids is _IDS:
+                custom = motion_button(button.callback_data)
+                if custom:
+                    ident = custom
+                    label = button.text
+                    if label.startswith("➕ "):
+                        label = label[2:]
             if not ident and not style:
                 continue
             item = _PanelButton(label if ident else button.text, callback_data=button.callback_data)

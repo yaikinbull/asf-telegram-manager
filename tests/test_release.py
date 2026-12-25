@@ -760,3 +760,35 @@ def test_monitor_recovery_threshold(isolated, monkeypatch, network):
     stop.is_set.side_effect = [False] * 4 + [True]
     monitor.monitor_asf(Mock(), stop)
     assert attempt.call_count == int(network)
+
+
+def test_motion_buttons_only(isolated):
+    from app import emoji
+    from app.keyboards.main_kb import keyboard
+
+    assert len(set(emoji._MOTION.values()) | set(emoji._IDS.values())) == 52
+    for name, ident in emoji._MOTION.items():
+        data = ("fx:" if name in ("snow", "sparks") else "tools:") + name
+        kb = keyboard([("✓ Снег" if name == "snow" else "Кнопка", data)], back=None)
+        btn = emoji.keyboard(kb).keyboard[0][0]
+        assert btn.to_dict()["icon_custom_emoji_id"] == ident
+        assert btn.text == kb.keyboard[0][0].text and btn.callback_data == data
+        for ids in (None, emoji._LIME):
+            assert (
+                not emoji.keyboard(kb, ids).keyboard[0][0].to_dict().get("icon_custom_emoji_id")
+                == ident
+            )
+    for action in (
+        "group:9",
+        "sequence:1",
+        "scan:730",
+        "delete:5",
+        "report:2",
+        "edit:7",
+        "pause:42",
+        "resume:1",
+        "cancel",
+        "new",
+        "recover:1",
+    ):
+        assert emoji.motion_button("tools:" + action)
