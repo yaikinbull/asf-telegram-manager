@@ -39,7 +39,7 @@ class BotTests(unittest.TestCase):
         self.assertEqual(db.DB_PATH, root / "data/bot.db")
         db.initialize()
         with db.connection() as conn:
-            conn.execute("DELETE FROM metadata WHERE key LIKE 'panel:%'")
+            conn.execute("DELETE FROM metadata WHERE key LIKE 'panel:%' OR key LIKE 'header:%'")
         from app.handlers.common import cancel_expiry
 
         self.addCleanup(cancel_expiry, 2)
@@ -49,6 +49,7 @@ class BotTests(unittest.TestCase):
         db.clear()
         self.bot = Mock()
         self.bot.send_message.return_value.message_id = 77
+        self.bot.send_photo.return_value.message_id = 77
         self.message = main.admin_only(self.bot, main.handle_message)
         self.callback = main.admin_only(self.bot, main.handle_callbacks, callback=True)
         self.user = NS(id=2)
@@ -72,6 +73,10 @@ class BotTests(unittest.TestCase):
 
     def panel(self):
         for method, args, kwargs in reversed(self.bot.method_calls):
+            if method == "edit_message_media" and kwargs["reply_markup"]:
+                return kwargs["media"].caption, kwargs["reply_markup"]
+            if method == "send_photo" and "caption" in kwargs:
+                return kwargs["caption"], kwargs["reply_markup"]
             if method == "edit_message_text":
                 return kwargs["text"], kwargs["reply_markup"]
             if method == "send_message":
@@ -80,6 +85,67 @@ class BotTests(unittest.TestCase):
 
     def labels(self):
         return " ".join(button.text for row in self.panel()[1].keyboard for button in row)
+
+    def test_banners(self):
+        self.send("/start")
+        self.assertEqual(Path(self.bot.send_photo.call_args.args[1].name).name, "home.jpg")
+        for action, expected in [
+            ("settings", "settings"),
+            ("display", "display"),
+            ("backups", "backup"),
+            ("about", "about"),
+            ("notifications", "notify"),
+            ("help", "help"),
+            ("games", "games"),
+            ("favorites", "favorites"),
+            ("search_game", "search"),
+            ("page:timers:0", "timers"),
+            ("view_server", "server"),
+            ("view_summary", "stats"),
+            ("view_status", "accounts"),
+            ("ask_restart", "confirm"),
+            ("home", "home"),
+        ]:
+            self.click(action)
+            edit = self.bot.edit_message_media.call_args.kwargs
+            self.assertEqual(edit["message_id"], 77)
+            self.assertEqual(Path(edit["media"].media.name).stem, expected)
+            self.assertEqual(edit["media"].parse_mode, "HTML")
+            self.assertTrue(edit["media"].media.closed)
+        self.bot.send_photo.assert_called_once()
+
+    def test_long_panel(self):
+        from app.handlers.common import render, current
+
+        state.SEARCH[2, 75] = "test"
+        state.TARGET_BOT[2, 75] = "one"
+        from app.handlers.common import remember
+
+        remember(2, 75)
+        self.addCleanup(state.SEARCH.clear)
+        self.bot.send_photo.return_value.message_id = 76
+        render(self.bot, 2, "a" * 1025, banner="stats")
+        self.assertEqual(current(2), 77)
+        self.assertEqual(state.SEARCH[2, 77], "test")
+        self.assertEqual(state.TARGET_BOT[2, 77], "one")
+        self.assertEqual(self.panel()[0], "a" * 1025)
+        render(self.bot, 2, "b" * 1200, banner="accounts")
+        self.bot.send_photo.assert_called_once()
+        self.assertEqual(self.bot.edit_message_text.call_args.kwargs["text"], "b" * 1200)
+        render(self.bot, 2, "c" * 1024)
+        self.bot.delete_message.assert_called_with(2, 76)
+        self.assertEqual(self.bot.edit_message_media.call_args.kwargs["message_id"], 77)
+
+    def test_failed_long_panel(self):
+        from app.handlers.common import render, current
+
+        self.send("/start")
+        self.bot.send_photo.return_value.message_id = 88
+        self.bot.send_message.side_effect = OSError()
+        with self.assertRaises(OSError):
+            render(self.bot, 2, "x" * 1200)
+        self.bot.delete_message.assert_called_with(2, 88)
+        self.assertEqual(current(2), 77)
 
     def test_registration(self):
         client = main.telebot.TeleBot("1:example", threaded=False)
@@ -109,6 +175,7 @@ class BotTests(unittest.TestCase):
         self.send("/status")
         self.click("ask_restart")
         self.bot.send_message.assert_not_called()
+        self.bot.send_photo.assert_not_called()
         self.user.id = 2
         for data in ("unknown", "game_dota", "confirm_restart"):
             self.click(data)
@@ -388,13 +455,7 @@ with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.tele
         self.assertIn("unit_102", self.labels())
         self.assertIn(
             "Стр. 11/11",
-            str(
-                [
-                    btn.text
-                    for row in self.bot.edit_message_text.call_args.kwargs["reply_markup"].keyboard
-                    for btn in row
-                ]
-            ),
+            str([btn.text for row in self.panel()[1].keyboard for btn in row]),
         )
         self.click("page:status:9")
         self.assertIn("unit_090", self.labels())
@@ -412,7 +473,7 @@ with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.tele
         self.assertNotIn("other", text)
         self.assertNotIn("FindMe", text)
         self.click(self.yes())
-        self.assertIn("named_1", self.bot.edit_message_text.call_args.kwargs["text"])
+        self.assertIn("named_1", self.panel()[0])
 
     def test_code_layout(self):
         self.post.return_value.json.return_value = {
@@ -422,7 +483,7 @@ with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.tele
         text = self.panel()[0]
         self.assertEqual(text.count("sample"), 10)
         self.click("page:codes:10")
-        text = self.bot.edit_message_text.call_args.kwargs["text"]
+        text = self.panel()[0]
         self.assertIn("&lt;unit_102&gt;", text)
         self.assertEqual(text.count("sample"), 3)
 
@@ -506,7 +567,7 @@ with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.tele
         self.assertLessEqual(len(text), 4096)
         ElementTree.fromstring("<root>" + text + "</root>")
         self.click("page:timers:1")
-        text = self.bot.edit_message_text.call_args.kwargs["text"]
+        text = self.panel()[0]
         self.assertEqual(text.count("осталось"), 2)
         ElementTree.fromstring("<root>" + text + "</root>")
 
@@ -555,13 +616,15 @@ with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.tele
 
     def test_panel_replacement(self):
         self.send("/start")
-        self.bot.send_message.return_value.message_id = 99
+        self.bot.send_photo.return_value.message_id = 99
         self.send("/start")
         self.bot.delete_message.assert_called_with(2, 77)
         self.send("/help")
-        self.assertEqual(self.bot.edit_message_text.call_args.kwargs["message_id"], 99)
-        self.bot.edit_message_text.side_effect = Exception("Bad Request: message to edit not found")
-        self.bot.send_message.return_value.message_id = 101
+        self.assertEqual(self.bot.edit_message_media.call_args.kwargs["message_id"], 99)
+        self.bot.edit_message_media.side_effect = Exception(
+            "Bad Request: message to edit not found"
+        )
+        self.bot.send_photo.return_value.message_id = 101
         self.send("/status")
         from app.handlers.common import current
 

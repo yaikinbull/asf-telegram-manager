@@ -38,6 +38,7 @@ def set_target(bot, call):
         msg_id,
         "🎮 " + b("Выбор игры") + " для: " + c(html.escape(t_bot)),
         games_inline_keyboard("account:menu:" + account_key(t_bot) if t_bot != "ASF" else "home"),
+        banner="games",
     )
 
 
@@ -51,6 +52,7 @@ def search_game(bot, call):
         chat_id,
         "🔍 Напишите игры " + b("через запятую") + " (например: " + c("Rust, Portal 2") + "):",
         reply_markup=cancel_wizard_keyboard(),
+        banner="search",
     )
 
 
@@ -64,6 +66,7 @@ def set_goal(bot, call):
         chat_id,
         "⏱ Шаг 1/2: Напишите " + b("игру или AppID") + " для " + c(html.escape(t_bot)) + ":",
         reply_markup=cancel_wizard_keyboard(),
+        banner="timers",
     )
 
 
@@ -92,6 +95,7 @@ def play_game(bot, call):
                 games_inline_keyboard(
                     "account:menu:" + account_key(t_bot) if t_bot != "ASF" else "home"
                 ),
+                banner="games",
             )
 
         ask(
@@ -111,7 +115,10 @@ def process_game(bot, chat_id, text, state, mode):
             aid, title = search_steam_app(text)
             if not aid:
                 render(
-                    bot, chat_id, "❌ Игра не найдена. Введите точное название или цифровой AppID:"
+                    bot,
+                    chat_id,
+                    "❌ Игра не найдена. Введите точное название или цифровой AppID:",
+                    banner="timers",
                 )
                 return
             state["app_id"], state["title"], state["step"] = aid, title, "hours"
@@ -127,6 +134,7 @@ def process_game(bot, chat_id, text, state, mode):
                 + " или "
                 + c("33")
                 + "):",
+                banner="timers",
             )
             return
         elif step == "hours":
@@ -140,9 +148,14 @@ def process_game(bot, chat_id, text, state, mode):
                     bot,
                     chat_id,
                     "⚠️ Введите число часов (например: " + c("+33") + " или " + c("33") + "):",
+                    banner="timers",
                 )
                 return
-            t_bot, aid, title = state.get("target", "ASF"), state["app_id"], state["title"]
+            t_bot, aid, title = (
+                state.get("target", "ASF"),
+                state["app_id"],
+                state["title"],
+            )
             USER_WIZARD.pop(chat_id, None)
 
             def apply_game():
@@ -151,7 +164,8 @@ def process_game(bot, chat_id, text, state, mode):
                 execute(f"play {t_bot} {aid}")
                 update_idle_config(t_bot, aid, mode="set")
                 db.schedule(
-                    chat_id, {"bot": t_bot, "app_id": aid, "title": title, "end_ts": end_ts}
+                    chat_id,
+                    {"bot": t_bot, "app_id": aid, "title": title, "end_ts": end_ts},
                 )
                 render(
                     bot,
@@ -166,6 +180,7 @@ def process_game(bot, chat_id, text, state, mode):
                     + b(f"{hrs:g} ч.")
                     + f" ({c(end_dt)})\n\nИгра запущена. По истечении времени я остановлю её и уберу из Idle.",
                     reply_markup=main_keyboard(),
+                    banner="timers",
                 )
                 return
 
@@ -195,6 +210,7 @@ def process_game(bot, chat_id, text, state, mode):
                 chat_id,
                 "❌ Ни одной игры не найдено. Попробуйте написать название точнее или указать AppID.",
                 reply_markup=main_keyboard(),
+                banner="search",
             )
             return
         ids_csv = ",".join(found_ids)
@@ -212,7 +228,7 @@ def process_game(bot, chat_id, text, state, mode):
             if not_found:
                 msg += "\n\n⚠️ Не найдены: " + ", ".join(not_found)
             msg += "\n\n" + c(escaped(html.unescape(res), max(100, 4000 - len(msg))))
-            render(bot, chat_id, msg, reply_markup=main_keyboard())
+            render(bot, chat_id, msg, reply_markup=main_keyboard(), banner="games")
             return
 
         ask(

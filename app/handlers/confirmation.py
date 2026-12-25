@@ -16,7 +16,7 @@ def invalidate(uid):
 
 def ask(bot, uid, prompt, action):
     token = token_hex(12)
-    sent = render(bot, uid, prompt, reply_markup=confirm_keyboard(token))
+    sent = render(bot, uid, prompt, reply_markup=confirm_keyboard(token), banner="confirm")
     _pending[uid] = (sent.message_id, token, monotonic() + 300, action)
 
 
@@ -35,7 +35,13 @@ def resolve(bot, call):
     cancel = call.data == "confirm_cancel"
     bot.answer_callback_query(call.id, "Отменено" if cancel else "Подтверждаю...")
     del _pending[uid]
-    safe_edit(bot, uid, item[0], "❌ <b>Отменено.</b>" if cancel else "✅ Подтверждено.")
+    safe_edit(
+        bot,
+        uid,
+        item[0],
+        "❌ <b>Отменено.</b>" if cancel else "✅ Подтверждено.",
+        banner="confirm",
+    )
     if not cancel:
         with changes:
             item[3]()

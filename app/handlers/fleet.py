@@ -4,6 +4,7 @@ import time
 from app.database import db
 from app.formatting import c, escaped
 from app.handlers.common import expire_guard, render, safe_edit
+from app.handlers.state import SEARCH as _search
 from app.handlers.state import ADMIN_LOCKS, LIST_PAGE, USER_WIZARD
 from app.keyboards.bots_kb import (
     account_keyboard,
@@ -29,8 +30,6 @@ HEADINGS = {
     "stealth": "👻 <b>Невидимка / Сеть:</b>",
     "status": "",
 }
-# Search stays scoped to a single Telegram message, never in callback_data.
-_search = {}
 
 
 def show(bot, uid, mid=None, mode="status", page=0, query=None):
@@ -46,8 +45,16 @@ def show(bot, uid, mid=None, mode="status", page=0, query=None):
     except IPCError as exc:
         if mode == "status":
             if mid is None:
-                return render(bot, uid, str(exc), reply_markup=dashboard_inline_keyboard())
-            return safe_edit(bot, uid, mid, str(exc), dashboard_inline_keyboard())
+                return render(
+                    bot,
+                    uid,
+                    str(exc),
+                    reply_markup=dashboard_inline_keyboard(),
+                    banner="accounts",
+                )
+            return safe_edit(
+                bot, uid, mid, str(exc), dashboard_inline_keyboard(), banner="accounts"
+            )
         result = {}
     if mode != "status":
         result = {n: result.get(n, {}) for n in sorted(set(get_bot_names()) | result.keys())}
@@ -79,7 +86,7 @@ def show(bot, uid, mid=None, mode="status", page=0, query=None):
         text += "\n🎛 " + ("Фармят" if options["bot_filter"] == "farm" else "Пауза / Оффлайн")
     kb = fleet_keyboard(mode, names, page, count, options, labels)
     if mid is None:
-        sent = render(bot, uid, text, reply_markup=kb)
+        sent = render(bot, uid, text, reply_markup=kb, banner="search" if query else "accounts")
         if not query:
             _search.pop((uid, sent.message_id), None)
         if query:
@@ -87,7 +94,7 @@ def show(bot, uid, mid=None, mode="status", page=0, query=None):
                 _search.pop(next(iter(_search)))
             _search[uid, sent.message_id] = query
     else:
-        safe_edit(bot, uid, mid, text, kb)
+        safe_edit(bot, uid, mid, text, kb, banner="search" if query else "accounts")
 
 
 def search_result(bot, uid, text, state):
@@ -104,7 +111,7 @@ def codes(bot, uid, mid=None, page=0):
     rows, page, total = page_of(lines, page)
     text = "🔐 <b>Коды Steam Guard:</b>\n" + c("\n".join(escaped(line, 370) for line in rows))
     kb = twofa_inline_keyboard(page, total)
-    render(bot, uid, text, kb)
+    render(bot, uid, text, kb, banner="guard")
     expire_guard(bot, uid, ADMIN_LOCKS[uid])
 
 
@@ -116,7 +123,11 @@ def route(bot, call):
     if kind == "noop":
         return
     if kind in ("notifications", "notify"):
-        if kind == "notify" and parts[1] in ("notify_disconnect", "notify_ipc", "summary_interval"):
+        if kind == "notify" and parts[1] in (
+            "notify_disconnect",
+            "notify_ipc",
+            "summary_interval",
+        ):
             db.change_setting(uid, parts[1])
         safe_edit(
             bot,
@@ -124,6 +135,7 @@ def route(bot, call):
             mid,
             "⚙️ <b>Настройки уведомлений</b>",
             notification_keyboard(db.settings()[uid]),
+            banner="notify",
         )
         return
     if kind == "search":
@@ -133,12 +145,18 @@ def route(bot, call):
             uid,
             "🔍 Введите часть имени или логина бота:",
             reply_markup=cancel_wizard_keyboard(),
+            banner="search",
         )
         return
     _, mode, value = parts
     if kind == "filters":
         return safe_edit(
-            bot, uid, mid, "🎛 <b>Фильтр и вид</b>", filters(mode, int(value), db.settings()[uid])
+            bot,
+            uid,
+            mid,
+            "🎛 <b>Фильтр и вид</b>",
+            filters(mode, int(value), db.settings()[uid]),
+            banner="filters",
         )
     if mode == "timers":
         rows, page, total = page_of(db.pending(), int(value))
@@ -153,7 +171,7 @@ def route(bot, call):
         from app.keyboards.main_kb import footer
 
         footer(kb)
-        return safe_edit(bot, uid, mid, text, kb)
+        return safe_edit(bot, uid, mid, text, kb, banner="timers")
     if mode == "codes":
         return codes(bot, uid, mid, int(value))
     if kind == "filter":
@@ -207,4 +225,5 @@ def menu(bot, call, name, feedback=None):
         uid,
         text,
         account_keyboard(key(name), online, paused, LIST_PAGE.get((uid, "status"), 0)),
+        banner="account",
     )

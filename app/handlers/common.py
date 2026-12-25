@@ -1,13 +1,14 @@
 """One interactive message per private chat. Background notifications stay independent."""
 
 from contextlib import suppress
+from pathlib import Path
 from threading import Timer
 from types import SimpleNamespace
 
-from telebot.types import ReplyKeyboardRemove
+from telebot.types import InputMediaPhoto, ReplyKeyboardRemove
 
 from app.database import db
-from app.handlers.state import USER_WIZARD
+from app.handlers.state import USER_WIZARD, move_panel
 from app.keyboards.main_kb import cancel_wizard_keyboard, keyboard
 
 _expiry = {}
@@ -20,8 +21,7 @@ def current(uid):
 
 
 def remember(uid, mid):
-    with db.connection() as conn:
-        conn.execute("INSERT OR REPLACE INTO metadata VALUES(?,?)", (f"panel:{uid}", str(mid)))
+    _save_panel(uid, mid, None)
 
 
 def keyboard_removed(uid):
@@ -36,40 +36,118 @@ def remove(bot, uid, mid):
         bot.delete_message(uid, mid)
 
 
-def render(bot, uid, text, reply_markup=None, *, replace=False):
+ASSETS = Path(__file__).resolve().parents[1] / "assets" / "menus"
+
+
+def _header(uid):
+    with db.connection() as conn:
+        row = conn.execute("SELECT value FROM metadata WHERE key=?", (f"header:{uid}",)).fetchone()
+    return int(row[0]) if row else None
+
+
+def _save_panel(uid, mid, header):
+    with db.connection() as conn:
+        conn.execute("INSERT OR REPLACE INTO metadata VALUES(?,?)", (f"panel:{uid}", str(mid)))
+        if header:
+            conn.execute(
+                "INSERT OR REPLACE INTO metadata VALUES(?,?)",
+                (f"header:{uid}", str(header)),
+            )
+        else:
+            conn.execute("DELETE FROM metadata WHERE key=?", (f"header:{uid}",))
+
+
+def _edit(bot, uid, mid, path, text, markup):
+    try:
+        if path:
+            with path.open("rb") as photo:
+                media = InputMediaPhoto(photo, caption=text, parse_mode="HTML")
+                bot.edit_message_media(
+                    media=media, chat_id=uid, message_id=mid, reply_markup=markup
+                )
+        else:
+            bot.edit_message_text(text=text, chat_id=uid, message_id=mid, reply_markup=markup)
+    except Exception as exc:
+        detail = str(exc).lower()
+        if "message is not modified" in detail:
+            return True
+        if any(
+            reason in detail
+            for reason in (
+                "message to edit not found",
+                "can't be edited",
+                "no media in the message",
+                "no text in the message",
+            )
+        ):
+            return False
+        raise
+    return True
+
+
+def render(bot, uid, text, reply_markup=None, *, replace=False, banner="home"):
     mid = current(uid)
+    old_header = _header(uid)
     if not reply_markup:
         reply_markup = cancel_wizard_keyboard() if uid in USER_WIZARD else keyboard()
+    path = ASSETS / (banner + ".jpg")
+    # Conservative UTF-16 bound also covers emoji and escaped HTML.
+    split = len(text.encode("utf-16-le")) > 2048
+    if not path.is_file():
+        path = None
     if mid and not replace:
-        try:
-            bot.edit_message_text(text=text, chat_id=uid, message_id=mid, reply_markup=reply_markup)
-        except Exception as exc:
-            detail = str(exc).lower()
-            if "message is not modified" not in detail:
-                if "message to edit not found" not in detail and "can't be edited" not in detail:
-                    raise
-                replace = True
-        if not replace:
+        if split and old_header and path:
+            edited = _edit(bot, uid, old_header, path, "", None) and _edit(
+                bot, uid, mid, None, text, reply_markup
+            )
+        elif split and path:
+            edited = False
+        else:
+            edited = _edit(bot, uid, mid, path, text, reply_markup)
+        if edited:
+            if old_header and not (split and path):
+                remove(bot, uid, old_header)
+                _save_panel(uid, mid, None)
             cancel_expiry(uid)
             return SimpleNamespace(message_id=mid)
-    if not mid or replace and not keyboard_removed(uid):
-        # Telegram only accepts ReplyKeyboardRemove on a new message.
+    if not keyboard_removed(uid):
         notice = bot.send_message(uid, "Открываю панель…", reply_markup=ReplyKeyboardRemove())
         remove(bot, uid, notice.message_id)
         with db.connection() as conn:
             conn.execute("INSERT OR REPLACE INTO metadata VALUES(?, '1')", (f"inline:{uid}",))
-    sent = bot.send_message(uid, text, reply_markup=reply_markup)
-    remember(uid, sent.message_id)
+    header = None
+    if path:
+        with path.open("rb") as photo:
+            if split:
+                header = bot.send_photo(uid, photo, disable_notification=True).message_id
+            else:
+                sent = bot.send_photo(
+                    uid,
+                    photo,
+                    caption=text,
+                    parse_mode="HTML",
+                    reply_markup=reply_markup,
+                )
+    if split or not path:
+        try:
+            sent = bot.send_message(uid, text, reply_markup=reply_markup)
+        except Exception:
+            if header:
+                remove(bot, uid, header)
+            raise
+    _save_panel(uid, sent.message_id, header)
+    move_panel(uid, mid, sent.message_id, reset=replace)
     cancel_expiry(uid)
-    if mid and mid != sent.message_id:
-        remove(bot, uid, mid)
+    for old in (mid, old_header):
+        if old and old != sent.message_id:
+            remove(bot, uid, old)
     return sent
 
 
-def safe_edit(bot, chat_id, message_id, text, reply_markup=None):
+def safe_edit(bot, chat_id, message_id, text, reply_markup=None, *, banner="home"):
     if current(chat_id) is None:
         remember(chat_id, message_id)
-    return render(bot, chat_id, text, reply_markup)
+    return render(bot, chat_id, text, reply_markup, banner=banner)
 
 
 def cancel_expiry(uid):
@@ -87,6 +165,7 @@ def expire_guard(bot, uid, lock):
                     uid,
                     "🔐 Срок показа кодов истёк.",
                     keyboard([("🔄 Новый код", "2fa_refresh")]),
+                    banner="guard",
                 )
 
     timer = Timer(30, clear)

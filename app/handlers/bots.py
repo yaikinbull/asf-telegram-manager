@@ -41,6 +41,7 @@ def power(bot, call):
         chat_id,
         "🔌 " + b(act.upper()) + "\n" + c(escaped(html.unescape(res), 3200)),
         sys_inline_keyboard(),
+        banner="system",
     )
 
 
@@ -66,6 +67,7 @@ def stealth(bot, call):
         + "\n"
         + c(escaped(html.unescape(res), 3200)),
         account_keyboard(key(target_b)) if target_b != "ASF" else sys_inline_keyboard(),
+        banner="account",
     )
 
 
@@ -85,6 +87,7 @@ def confirm_trades(bot, call):
         msg_id,
         "✅ " + b("Подтверждение:") + "\n" + c(escaped(html.unescape(res), 3200)),
         twofa_inline_keyboard(),
+        banner="guard",
     )
 
 
@@ -99,16 +102,22 @@ def process_account(bot, message, chat_id, text, state):
                 "⚠️ Недопустимое имя. Используйте только латинские буквы, цифры и _ (например: "
                 + c("twink1")
                 + "):",
+                banner="add",
             )
             return
         if os.path.exists(os.path.join(ASF_CONFIG_DIR, f"{clean_name}.json")):
-            render(bot, chat_id, "⚠️ Бот с таким именем уже существует. Введите другое имя:")
+            render(
+                bot,
+                chat_id,
+                "⚠️ Бот с таким именем уже существует. Введите другое имя:",
+                banner="add",
+            )
             return
         state["name"], state["step"] = clean_name, "login"
-        render(bot, chat_id, "👤 Шаг 2/4: Введите " + b("логин Steam") + ":")
+        render(bot, chat_id, "👤 Шаг 2/4: Введите " + b("логин Steam") + ":", banner="add")
     elif step == "login":
         state["login"], state["step"] = text, "password"
-        render(bot, chat_id, "🔑 Шаг 3/4: Введите " + b("пароль Steam") + ":")
+        render(bot, chat_id, "🔑 Шаг 3/4: Введите " + b("пароль Steam") + ":", banner="add")
     elif step == "password":
         state["password"], state["step"] = text, "proxy"
         render(
@@ -123,6 +132,7 @@ def process_account(bot, message, chat_id, text, state):
             + ")\nИли отправьте "
             + c("-")
             + " если прокси не нужен:",
+            banner="add",
         )
     elif step == "proxy":
         proxy = "" if text == "-" else text
@@ -152,4 +162,5 @@ def process_account(bot, message, chat_id, text, state):
             + "\nили (если код с почты):\n"
             + c(f"input {bname} SteamGuard КОД"),
             reply_markup=main_keyboard(),
+            banner="accounts",
         )

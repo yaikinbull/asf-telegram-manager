@@ -68,13 +68,14 @@ def handle_callbacks(bot, call):
     ):
         bot.answer_callback_query(call.id)
         if data == "settings":
-            return render(bot, uid, "⚙️ <b>Настройки</b>", settings_keyboard())
+            return render(bot, uid, "⚙️ <b>Настройки</b>", settings_keyboard(), banner="settings")
         if data == "backups":
             return render(
                 bot,
                 uid,
                 "📦 <b>Резервные копии</b>\nАрхив содержит конфиденциальные данные ASF.",
                 keyboard([("📦 Скачать архив", "backup")], back="settings"),
+                banner="backup",
             )
         if data == "about":
             return render(
@@ -82,6 +83,7 @@ def handle_callbacks(bot, call):
                 uid,
                 "ℹ️ <b>ASF Telegram Manager</b>\nУправление ArchiSteamFarm и мониторинг сервера.",
                 keyboard(back="settings"),
+                banner="about",
             )
         if data in ("display", "toggle_display"):
             if data == "toggle_display":
@@ -93,9 +95,15 @@ def handle_callbacks(bot, call):
                 "🎨 <b>Отображение</b>\nСейчас: "
                 + ("компактный вид" if compact else "подробный вид"),
                 keyboard(
-                    [("Подробный вид" if compact else "Компактный вид", "toggle_display")],
+                    [
+                        (
+                            "Подробный вид" if compact else "Компактный вид",
+                            "toggle_display",
+                        )
+                    ],
                     back="settings",
                 ),
+                banner="display",
             )
         if data == "games":
             TARGET_BOT[uid, mid] = "ASF"
@@ -107,6 +115,7 @@ def handle_callbacks(bot, call):
             uid,
             "🎮 <b>Игры</b>\n👤 " + ("Все аккаунты" if target == "ASF" else escaped(target, 120)),
             favorites() if data == "favorites" else games_inline_keyboard(),
+            banner="favorites" if data == "favorites" else "games",
         )
     if data == "notifications" or data.startswith(
         ("filters:", "notify:", "filter:", "compact:", "page:", "search:")

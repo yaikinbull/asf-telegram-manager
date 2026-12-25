@@ -13,7 +13,14 @@ def view_status(bot, call):
 def view_summary(bot, call):
     chat_id, msg_id = call.message.chat.id, call.message.message_id
     bot.answer_callback_query(call.id, "Считаю сводку...")
-    safe_edit(bot, chat_id, msg_id, build_daily_summary(chat_id), dashboard_inline_keyboard())
+    safe_edit(
+        bot,
+        chat_id,
+        msg_id,
+        build_daily_summary(chat_id),
+        dashboard_inline_keyboard(),
+        banner="stats",
+    )
 
 
 def home(bot, uid, replace=False):
@@ -46,4 +53,5 @@ def home(bot, uid, replace=False):
         + strftime("%H:%M"),
         main_keyboard(),
         replace=replace,
+        banner="home",
     )

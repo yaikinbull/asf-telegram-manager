@@ -18,13 +18,27 @@ def view_server(bot, call):
         health = "🟢 ASF работает"
     except IPCError as exc:
         health = "🔴 " + str(exc)
-    safe_edit(bot, chat_id, msg_id, get_server_stats() + "\n" + health, server_keyboard())
+    safe_edit(
+        bot,
+        chat_id,
+        msg_id,
+        get_server_stats() + "\n" + health,
+        server_keyboard(),
+        banner="server",
+    )
 
 
 def view_system(bot, call):
     chat_id, msg_id = call.message.chat.id, call.message.message_id
     bot.answer_callback_query(call.id)
-    safe_edit(bot, chat_id, msg_id, "⚙️ " + b("Системное меню:"), sys_inline_keyboard())
+    safe_edit(
+        bot,
+        chat_id,
+        msg_id,
+        "⚙️ " + b("Системное меню:"),
+        sys_inline_keyboard(),
+        banner="system",
+    )
 
 
 def ask_restart(bot, call):
@@ -32,7 +46,12 @@ def ask_restart(bot, call):
     bot.answer_callback_query(call.id)
 
     def restart():
-        render(bot, uid, "🔄 " + b("Перезапуск ASF:") + "\n" + c(restart_asf()))
+        render(
+            bot,
+            uid,
+            "🔄 " + b("Перезапуск ASF:") + "\n" + c(restart_asf()),
+            banner="server",
+        )
 
     ask(bot, uid, "⚠️ " + b("Точно перезапустить ASF?"), restart)
 
@@ -42,7 +61,7 @@ def ask_reboot(bot, call):
     bot.answer_callback_query(call.id)
 
     def reboot():
-        render(bot, uid, "🖥 " + b("Дедик перезагружается..."))
+        render(bot, uid, "🖥 " + b("Дедик перезагружается..."), banner="server")
         reboot_server()
 
     ask(bot, uid, "🚨 " + b("Перезагрузить дедик (VPS)?"), reboot)
@@ -50,4 +69,4 @@ def ask_reboot(bot, call):
 
 def reset_timer(bot, uid):
     START_TIME_FILE.write_text(str(time.time()))
-    render(bot, uid, "⏱ " + b("Счётчик времени сброшен!"))
+    render(bot, uid, "⏱ " + b("Счётчик времени сброшен!"), banner="stats")

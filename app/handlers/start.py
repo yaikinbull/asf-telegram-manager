@@ -43,6 +43,7 @@ def handle_message(bot, message):
                 chat_id,
                 "/start — Главное меню и панель управления\n/help — Помощь\n/status — Статус ботов\n/summary — Сводка работы и активные таймеры\n/backup — Скачать бэкап конфигов ASF\n/clear_timers — Удалить все таймеры игр\n/reset_timer — Сбросить общий счётчик времени",
                 reply_markup=keyboard(back="settings"),
+                banner="help",
             )
             return
         if command == "/summary" and text.split()[1:] in (["1"], ["7"]):
@@ -60,10 +61,20 @@ def handle_message(bot, message):
             }
             lines = [f"📈 События за {days} дн."]
             lines.extend(f"{label}: {counts.get(key, 0)}" for key, label in labels.items())
-            return render(bot, chat_id, "\n".join(lines), reply_markup=dashboard_inline_keyboard())
+            return render(
+                bot,
+                chat_id,
+                "\n".join(lines),
+                reply_markup=dashboard_inline_keyboard(),
+                banner="stats",
+            )
         if command == "/summary":
             return render(
-                bot, chat_id, build_daily_summary(chat_id), reply_markup=dashboard_inline_keyboard()
+                bot,
+                chat_id,
+                build_daily_summary(chat_id),
+                reply_markup=dashboard_inline_keyboard(),
+                banner="stats",
             )
         if command == "/backup":
             return send_config_backup(bot, chat_id)
@@ -71,12 +82,15 @@ def handle_message(bot, message):
 
             def clear():
                 db.clear()
-                render(bot, chat_id, "✅ Таймеры удалены.")
+                render(bot, chat_id, "✅ Таймеры удалены.", banner="timers")
 
             return ask(bot, chat_id, "Удалить все таймеры игр?", clear)
         if command == "/reset_timer":
             return ask(
-                bot, chat_id, "Сбросить общий счётчик времени?", lambda: reset_timer(bot, chat_id)
+                bot,
+                chat_id,
+                "Сбросить общий счётчик времени?",
+                lambda: reset_timer(bot, chat_id),
             )
         text = "📊 Панель управления"
     if chat_id in USER_WIZARD:
@@ -96,6 +110,7 @@ def handle_message(bot, message):
             + c("twink1")
             + "):",
             reply_markup=cancel_wizard_keyboard(),
+            banner="add",
         )
     elif text == "🔐 Код 2FA":
         bot.send_chat_action(message.chat.id, "typing")
@@ -109,10 +124,24 @@ def handle_message(bot, message):
         def forward():
             reply = send_asf_command(cmd)
             render(
-                bot, chat_id, c(escaped(html.unescape(reply), 3900)), reply_markup=main_keyboard()
+                bot,
+                chat_id,
+                c(escaped(html.unescape(reply), 3900)),
+                reply_markup=main_keyboard(),
+                banner="system",
             )
 
-        if text in QUICK_COMMANDS or cmd.lower().strip() in {"status", "stats", "help", "version"}:
+        if text in QUICK_COMMANDS or cmd.lower().strip() in {
+            "status",
+            "stats",
+            "help",
+            "version",
+        }:
             forward()
         else:
-            ask(bot, chat_id, "Выполнить команду ASF? Она может изменить конфигурацию.", forward)
+            ask(
+                bot,
+                chat_id,
+                "Выполнить команду ASF? Она может изменить конфигурацию.",
+                forward,
+            )
