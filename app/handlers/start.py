@@ -3,7 +3,7 @@ import html
 from app.database import db
 from app.formatting import b, c, escaped
 from app.handlers import dashboard, fleet
-from app.handlers.common import render
+from app.handlers.common import render, rescue
 from app.handlers.confirmation import ask
 from app.handlers.state import USER_WIZARD
 from app.handlers.system import reset_timer
@@ -25,6 +25,9 @@ def handle_message(bot, message):
     chat_id = message.chat.id
     text = message.text.strip()
     command = text.split()[0].split("@", 1)[0].lower() if text.startswith("/") else ""
+    if command == "/safe":
+        USER_WIZARD.pop(chat_id, None)
+        return rescue(bot, chat_id)
     if command in (
         "/start",
         "/help",

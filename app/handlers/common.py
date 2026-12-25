@@ -125,19 +125,7 @@ def render(bot, uid, text, reply_markup=None, *, replace=False, banner="home", c
                 try:
                     return _render(*args, animation)
                 except ApiTelegramException as exc:
-                    if exc.error_code != 400 or not any(
-                        word in exc.description.lower()
-                        for word in (
-                            "animation",
-                            "media_empty",
-                            "media_invalid",
-                            "video",
-                            "gif",
-                            "image_process",
-                            "file is too big",
-                            "document_invalid",
-                        )
-                    ):
+                    if exc.error_code != 400:
                         raise
             return _render(*args, cover)
         except ApiTelegramException as exc:
@@ -240,3 +228,21 @@ def expire_guard(bot, uid, lock):
     timer.daemon = True
     _expiry[uid] = timer
     timer.start()
+
+
+def rescue(bot, uid):
+    """Recover without a media upload, custom emoji, or ASF connection."""
+    from app.keyboards.main_kb import main_keyboard
+
+    with db.connection() as conn:
+        conn.execute("UPDATE settings SET banner_fx='off' WHERE chat_id=?", (uid,))
+    old, header = current(uid), _header(uid)
+    sent = bot.send_message(
+        uid, "PULSE · Анимация баннеров отключена. Выберите раздел.", reply_markup=main_keyboard()
+    )
+    _save_panel(uid, sent.message_id, None)
+    cancel_expiry(uid)
+    move_panel(uid, old, sent.message_id, reset=True)
+    for mid in (old, header):
+        if mid and mid != sent.message_id:
+            remove(bot, uid, mid)

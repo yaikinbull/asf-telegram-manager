@@ -220,6 +220,17 @@ class BotTests(unittest.TestCase):
         self.bot.delete_message.assert_called_with(2, 88)
         self.assertEqual(current(2), 77)
 
+    def test_rescue(self):
+        with db.connection() as conn:
+            conn.execute("UPDATE settings SET banner_fx='snow' WHERE chat_id=2")
+        self.send("/safe")
+        self.get.assert_not_called()
+        self.bot.send_animation.assert_not_called()
+        self.assertIn("Настройки", self.labels())
+        self.assertEqual(db.settings()[2]["banner_fx"], "off")
+        self.click("settings")
+        self.assertIn("Отображение", self.labels())
+
     def test_registration(self):
         client = main.telebot.TeleBot("1:example", threaded=False)
         with ExitStack() as stack:

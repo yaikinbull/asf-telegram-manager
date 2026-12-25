@@ -1,3 +1,4 @@
+import logging
 from app.config import ADMIN_IDS
 from app.handlers.common import remove, render
 from app.handlers.confirmation import invalidate
@@ -41,6 +42,12 @@ def admin_only(bot, handler, *, callback=False):
             finally:
                 lock.release()
         except Exception as exc:
+            logging.getLogger("asf_manager").warning(
+                "Panel failure handler=%s exception=%s code=%s",
+                handler.__name__,
+                type(exc).__name__,
+                getattr(exc, "error_code", None),
+            )
             if callback:
                 try:
                     bot.answer_callback_query(event.id, "Ошибка")
@@ -53,6 +60,12 @@ def admin_only(bot, handler, *, callback=False):
                     str(exc) if isinstance(exc, IPCError) else "❌ Ошибка при выполнении операции.",
                 )
             except Exception:
-                pass
+                try:
+                    if uid in ADMIN_IDS and message.chat.id == uid:
+                        bot.send_message(
+                            uid, "Не удалось открыть панель. Отправьте /safe для восстановления."
+                        )
+                except Exception:
+                    pass
 
     return dispatch
