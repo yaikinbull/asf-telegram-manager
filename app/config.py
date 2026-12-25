@@ -44,3 +44,11 @@ OWNER_ID = ADMIN_IDS[0]
 
 DB_PATH = BASE_DIR / (os.getenv("DB_PATH") or "data/bot.db")
 LOG_DIR = BASE_DIR / "logs"
+
+# Enable automatically only for PULSE's public bot ID. Other installations opt in.
+PULSE_EMOJI = os.getenv("PULSE_EMOJI", "auto").lower()
+PULSE_EMOJI = (
+    BOT_TOKEN.partition(":")[0] == "9247362493"
+    if PULSE_EMOJI == "auto"
+    else PULSE_EMOJI in ("1", "true", "yes")
+)

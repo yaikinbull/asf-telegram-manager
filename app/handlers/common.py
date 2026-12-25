@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from telebot.types import InputMediaPhoto, ReplyKeyboardRemove
 
 from app.database import db
+from app.emoji import deliver
 from app.handlers.state import USER_WIZARD, move_panel
 from app.keyboards.main_kb import cancel_wizard_keyboard, keyboard
 
@@ -90,9 +91,18 @@ def render(bot, uid, text, reply_markup=None, *, replace=False, banner="home"):
     old_header = _header(uid)
     if not reply_markup:
         reply_markup = cancel_wizard_keyboard() if uid in USER_WIZARD else keyboard()
-    path = ASSETS / (banner + ".jpg")
-    # Conservative UTF-16 bound also covers emoji and escaped HTML.
     split = len(text.encode("utf-16-le")) > 2048
+    return deliver(
+        lambda body, markup: _render(
+            bot, uid, mid, old_header, body, markup, replace, banner, split
+        ),
+        text,
+        reply_markup,
+    )
+
+
+def _render(bot, uid, mid, old_header, text, reply_markup, replace, banner, split):
+    path = ASSETS / (banner + ".jpg")
     if not path.is_file():
         path = None
     if mid and not replace:

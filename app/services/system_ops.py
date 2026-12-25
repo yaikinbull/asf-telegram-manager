@@ -8,6 +8,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from app.config import ASF_CONFIG_DIR, BACKUP_DIR
+from app.emoji import deliver
 from app.formatting import b, c
 from app.services.asf_api import send_asf_command
 
@@ -81,19 +82,22 @@ def send_config_backup(bot, chat_id):
                         for path in root.rglob("*"):
                             if not path.is_symlink() and path.is_file():
                                 out.write(path, path.relative_to(root))
-                    stream.seek(0)
-                    bot.send_document(
-                        chat_id,
-                        stream,
-                        caption="📦 "
-                        + b("Резервная копия конфигов ASF")
-                        + "\n🕒 Дата: "
-                        + c(timestamp),
+
+                    def upload(text, _):
+                        stream.seek(0)
+                        return bot.send_document(chat_id, stream, caption=text)
+
+                    deliver(
+                        upload,
+                        "📦 " + b("Резервная копия конфигов ASF") + "\n🕒 Дата: " + c(timestamp),
                     )
             finally:
                 archive.unlink(missing_ok=True)
     except Exception:
-        bot.send_message(chat_id, "❌ Ошибка при создании или отправке бэкапа.")
+        deliver(
+            lambda text, _: bot.send_message(chat_id, text),
+            "❌ Ошибка при создании или отправке бэкапа.",
+        )
 
 
 def restart_asf():

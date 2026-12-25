@@ -100,3 +100,49 @@ def test_launchers(entry, isolated, monkeypatch):
     else:
         runpy.run_path(entry, run_name="__main__")
     launch.assert_called_once_with()
+
+
+def test_pulse_emoji(isolated, monkeypatch):
+    from app import config, emoji
+    from app.handlers.common import render
+    from app.keyboards.main_kb import main_keyboard
+
+    monkeypatch.setattr(config, "PULSE_EMOJI", True)
+    bot = Mock()
+    bot.send_photo.return_value.message_id = 12
+    kb = main_keyboard()
+    text = "🎛 Панель\n🟢 <b>Тест &amp; 🎮</b>\n<code>🎮 user\n✅ test</code>"
+    render(bot, 1, text, kb)
+    data = bot.send_photo.call_args.kwargs
+    tags = ElementTree.fromstring("<root>" + data["caption"] + "</root>")
+    assert len(tags.findall("tg-emoji")) == 2
+    assert tags.find("code").text == "🎮 user\n✅ test"
+    new = data["reply_markup"].to_dict()["inline_keyboard"]
+    for row, original in zip(new, kb.keyboard):
+        for btn, old in zip(row, original):
+            assert btn["callback_data"] == old.callback_data
+            assert btn["icon_custom_emoji_id"].isdigit()
+            assert btn["text"] == old.text.split(" ", 1)[1]
+    assert len(set(emoji._IDS.values())) == 42
+    render(bot, 1, "⏱ Таймер\n" * 24, kb)
+    assert bot.edit_message_media.call_args.kwargs["media"].caption.count("<tg-emoji") == 24
+
+
+def test_pulse_fallback(isolated, monkeypatch):
+    from app import config, emoji
+    from app.keyboards.main_kb import main_keyboard
+    from telebot.apihelper import ApiTelegramException
+
+    monkeypatch.setattr(config, "PULSE_EMOJI", True)
+    kb = main_keyboard()
+    error = ApiTelegramException(
+        "sendMessage", None, {"error_code": 400, "description": "CUSTOM_EMOJI_INVALID"}
+    )
+    send = Mock(side_effect=[error, True])
+    assert emoji.deliver(send, "🎮 Игры", kb)
+    assert send.call_count == 2
+    send.assert_called_with("🎮 Игры", kb)
+    send = Mock(side_effect=requests.Timeout())
+    with pytest.raises(requests.Timeout):
+        emoji.deliver(send, "🎮 Игры", kb)
+    send.assert_called_once()

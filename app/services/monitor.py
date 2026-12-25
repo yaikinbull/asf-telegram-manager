@@ -5,6 +5,7 @@ import time
 
 from app.config import ADMIN_IDS, OWNER_ID, START_TIME_FILE
 from app.database import db
+from app.emoji import deliver
 from app.formatting import b, c, escaped, it
 from app.keyboards.main_kb import dashboard_inline_keyboard
 from app.services.accounts import update_idle_config
@@ -65,9 +66,11 @@ def build_daily_summary(chat_id=OWNER_ID, result=None):
     )
 
 
-def notify(bot, *args, **kwargs):
+def notify(bot, uid, message, reply_markup=None):
     try:
-        bot.send_message(*args, **kwargs)
+        deliver(
+            lambda text, kb: bot.send_message(uid, text, reply_markup=kb), message, reply_markup
+        )
     except Exception:
         log.warning("Telegram notification failed")
         return False
