@@ -25,6 +25,7 @@ from app.services import plans, steam
 from app.services.accounts import get_bot_names
 from app.services.asf_api import IPCError, fetch_bots, send_asf_command
 from app.services.fleet import flags, idle_title, page_of, select, status
+from app.services.games import cover as game_cover
 
 HEADINGS = {
     "target": "👤 <b>Выберите аккаунт:</b>",
@@ -199,6 +200,35 @@ def resolve_name(token):
     return next((n for n in fetch_bots() if key(n) == token), None)
 
 
+def _card_game(info, active, actual, steam_app):
+    """Keep title and artwork paired even when Steam and ASF disagree."""
+    if actual or steam_app:
+        return actual or idle_title(steam_app), steam_app
+    online, farming, paused = flags(info)
+    if not online or info.get("PlayingBlocked"):
+        return "", ""
+    if active:
+        return active[1], str(active[0])
+    if paused:
+        return "", ""
+    if farming:
+        games = info["CardsFarmer"].get("CurrentGamesFarming") or []
+        if not games:
+            return "", ""
+        first = games[0]
+        aid = str(first.get("AppID") or "")
+        title = str(first.get("GameName") or idle_title(aid))
+    else:
+        games = (info.get("BotConfig") or {}).get("GamesPlayedWhileIdle") or []
+        if not games:
+            return "", ""
+        aid = str(games[0])
+        title = idle_title(aid)
+    if len(games) > 1:
+        title += f"  +{len(games) - 1}"
+    return title, aid
+
+
 def menu(bot, call, name, feedback=None):
     bot.answer_callback_query(call.id, feedback)
     uid = call.from_user.id
@@ -227,8 +257,8 @@ def menu(bot, call, name, feedback=None):
         else "🟢 В сети · Idle"
     )
     text = f"🤖 <b>{escaped(name, 180)}</b>\n{state}\n🎮 {escaped(', '.join(titles) or '—', 300)}\n🃏 Осталось карт: {escaped(cards, 12)}"
-    nick, level, avatar, actual = steam.profile(info, name)
-    game = actual or (", ".join(titles) if online and (active or not paused) else "")
+    nick, level, avatar, actual, steam_app = steam.profile(info, name)
+    game, aid = _card_game(info, active, actual, steam_app)
     sid = steam.steam_id(info)
     if sid:
         text += f'\n<a href="https://steamcommunity.com/profiles/{sid}/">{escaped(nick, 96)}</a>'
@@ -246,5 +276,13 @@ def menu(bot, call, name, feedback=None):
         text,
         account_keyboard(key(name), online, paused, LIST_PAGE.get((uid, "status"), 0)),
         banner="account",
-        cover=banners.account(nick, level, avatar, state.split(" ", 1)[1], game, online),
+        cover=banners.account(
+            nick,
+            level,
+            avatar,
+            state.split(" ", 1)[1],
+            game,
+            online,
+            cover=game_cover(aid) if aid and banners.Image is not None else None,
+        ),
     )

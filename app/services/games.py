@@ -58,7 +58,12 @@ def cover(app_id):
     """Only request Steam's public JPEG for a single valid AppID."""
     import time
 
-    if not (app_id.isascii() and app_id.isdigit() and len(app_id) <= 10 and int(app_id)):
+    if not (
+        app_id.isascii()
+        and app_id.isdigit()
+        and len(app_id) <= 10
+        and 0 < int(app_id) <= 4294967295
+    ):
         return None
     return _header(app_id, int(time.monotonic() // 300))
 

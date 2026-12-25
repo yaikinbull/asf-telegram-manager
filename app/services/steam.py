@@ -89,12 +89,15 @@ def _avatar(digest, period):
 
 def profile(info, name):
     sid = steam_id(info)
-    period = int(time.monotonic() // 300)
-    player, level = _profile(sid, period) if sid and config.STEAM_WEB_API_KEY else ({}, None)
+    now = time.monotonic()
+    player, level = (
+        _profile(sid, int(now // 60)) if sid and config.STEAM_WEB_API_KEY else ({}, None)
+    )
     digest = str(player.get("avatarhash") or info.get("AvatarHash") or "")
     return (
         str(player.get("personaname") or info.get("Nickname") or name)[:100],
         level,
-        _avatar(digest, period),
+        _avatar(digest, int(now // 300)),
         str(player.get("gameextrainfo") or "")[:100],
+        str(player.get("gameid") or ""),
     )

@@ -273,12 +273,16 @@ def test_steam_data(isolated, monkeypatch):
     monkeypatch.setattr(requests, "get", get)
     get.return_value.status_code = 200
     get.return_value.json.side_effect = [
-        {"response": {"players": [{"personaname": "Hero", "gameextrainfo": "Portal"}]}},
+        {
+            "response": {
+                "players": [{"personaname": "Hero", "gameextrainfo": "Portal", "gameid": "400"}]
+            }
+        },
         {"response": {"player_level": 15}},
         {"response": {"games": [{"appid": 570, "playtime_forever": 90}]}},
         {"response": {}},
     ]
-    assert steam.profile({"s_SteamID": sid}, "a") == ("Hero", 15, None, "Portal")
+    assert steam.profile({"s_SteamID": sid}, "a") == ("Hero", 15, None, "Portal", "400")
     assert steam.hours(sid, "570") == 1.5
     assert steam.hours(sid, "570") is None
     get.side_effect = requests.Timeout()
@@ -388,3 +392,83 @@ def test_rejected_plan_does_not_stop_existing_games(isolated, monkeypatch):
     plans.cancel(row["id"])
     execute.assert_called_once_with("play solo 570")
     notify.assert_called_once()
+
+
+def test_profile_cover_priority(isolated):
+    from app.handlers.fleet import _card_game
+
+    info = {"IsConnectedAndLoggedOn": True, "BotConfig": {"GamesPlayedWhileIdle": [570, 264710]}}
+    assert _card_game(info, None, "", "") == ("Dota 2  +1", "570")
+    info["CardsFarmer"] = {
+        "NowFarming": True,
+        "CurrentGamesFarming": [{"AppID": 42, "GameName": "Farm"}],
+    }
+    assert _card_game(info, None, "", "") == ("Farm", "42")
+    active = ("23", "Planned")
+    assert _card_game(info, active, "", "") == ("Planned", "23")
+    assert _card_game(info, active, "Portal", "400") == ("Portal", "400")
+    assert _card_game(info, active, "Non-Steam", "") == ("Non-Steam", "")
+    for flag in ("PlayingBlocked", "Paused"):
+        assert _card_game(dict(info, **{flag: True}), None, "", "") == ("", "")
+    assert _card_game(dict(info, IsConnectedAndLoggedOn=False), active, "", "") == ("", "")
+
+
+def test_frosted_card_fallbacks(isolated, monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+    from app.services import cards
+
+    monkeypatch.setattr(cards.time, "strftime", lambda *args: "23:00")
+
+    def jpeg(color, width=460):
+        output = BytesIO()
+        Image.new("RGB", (width, 215), color).save(output, "JPEG")
+        return output.getvalue()
+
+    args = ("Длинный ник <&> " * 9, 124, None, "В сети", "Test" * 50, True)
+    base = cards.account(*args)
+    assert base and base.name == "account.jpg"
+    assert cards.account(*args, cover=b"invalid") == base
+    assert cards.account(*args, cover=jpeg("blue", 2049)) == base
+    red = cards.account(*args, cover=jpeg("red"))
+    blue = cards.account(*args, cover=jpeg("blue"))
+    assert red != blue and red != base
+    with Image.open(BytesIO(red)) as image:
+        assert image.size == (960, 420)
+        # Clear thumbnail and tinted background outside the panel.
+        assert image.getpixel((130, 320))[0] > 220
+        r, g, b = image.getpixel((945, 210))
+        assert r > g + 60 and r > b + 60
+    assert cards.farm(0, 0, 0, 0, None, None)
+    assert cards.farm(1100, 1000, 800, 100, 100, 0)
+    monkeypatch.setattr(cards, "Image", None)
+    assert cards.account(*args) is None and cards.farm(1, 1, 1, 0, 0, 0) is None
+
+
+def test_card_menu_loads_one_cover(isolated, monkeypatch):
+    from types import SimpleNamespace
+    from app.handlers import fleet
+
+    bot = Mock()
+    call = SimpleNamespace(id="x", from_user=SimpleNamespace(id=1))
+    monkeypatch.setattr(
+        fleet,
+        "fetch_bots",
+        lambda: {
+            "one": {
+                "IsConnectedAndLoggedOn": True,
+                "BotConfig": {"GamesPlayedWhileIdle": [570, 264710]},
+            }
+        },
+    )
+    fetch = Mock(return_value=b"header")
+    monkeypatch.setattr(fleet, "game_cover", fetch)
+    draw = Mock(return_value=b"card")
+    monkeypatch.setattr(fleet.banners, "account", draw)
+    render = Mock()
+    monkeypatch.setattr(fleet, "render", render)
+    fleet.menu(bot, call, "one")
+    fetch.assert_called_once_with("570")
+    assert draw.call_args.kwargs["cover"] == b"header"
+    assert render.call_args.kwargs["cover"] == b"card"
+    assert "Dota 2, Subnautica" in render.call_args.args[2]
