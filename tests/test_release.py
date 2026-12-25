@@ -472,3 +472,41 @@ def test_card_menu_loads_one_cover(isolated, monkeypatch):
     assert draw.call_args.kwargs["cover"] == b"header"
     assert render.call_args.kwargs["cover"] == b"card"
     assert "Dota 2, Subnautica" in render.call_args.args[2]
+
+
+def test_notification_archive(isolated, monkeypatch):
+    from app.services import releases
+    from app.handlers import archive
+    from threading import Event
+
+    with isolated.connection() as conn:
+        conn.execute("UPDATE settings SET notice_ttl=300 WHERE chat_id=1")
+    bot = Mock()
+    monkeypatch.setattr(releases.time, "time", lambda: 10000000)
+    releases.remember(1, 17, "<b>Ночное событие</b>")
+    isolated.initialize()
+    monkeypatch.setattr(releases.time, "time", lambda: 10000301)
+    releases.expire(bot, Event())
+    bot.delete_message.assert_called_once_with(1, 17)
+    render = Mock()
+    monkeypatch.setattr(archive, "render", render)
+    archive.show_archive(bot, 1, "read", 1)
+    assert "Ночное" in render.call_args.args[2]
+    archive.show_archive(bot, 2, "read", 1)
+    assert "Ночное" not in render.call_args.args[2]
+    monkeypatch.setattr(releases.time, "time", lambda: 10000001 + releases.RETENTION)
+    releases.expire(bot, Event())
+    with isolated.connection() as conn:
+        assert not conn.execute("SELECT * FROM notice_archive").fetchall()
+
+
+def test_release_once(isolated, monkeypatch):
+    from app.services import releases
+
+    send = Mock(return_value=True)
+    releases.announce(None, send)
+    send.assert_not_called()
+    monkeypatch.setattr(releases, "BUILD", "PULSE 2.1")
+    releases.announce(None, send)
+    releases.announce(None, send)
+    assert send.call_count == len(isolated.settings())

@@ -126,7 +126,40 @@ def route(bot, call):
     if kind == "noop":
         return
     if kind in ("notifications", "notify"):
+        from app.services.releases import TTL
+
+        if (
+            len(parts) == 3
+            and parts[1] in ("archive", "read")
+            and parts[2].isascii()
+            and parts[2].isdigit()
+            and len(parts[2]) <= 15
+        ):
+            from app.handlers.archive import show_archive
+
+            return show_archive(bot, uid, parts[1], int(parts[2]))
+        if call.data == "notify:ttl":
+            current = db.settings()[uid]["notice_ttl"]
+            choices = [
+                (("✓ " if current == sec else "") + label, f"notify:ttl:{sec}")
+                for sec, label in TTL.items()
+            ]
+            return render(
+                bot,
+                uid,
+                "⏱ <b>Удалять новые уведомления</b>\nСрок считается с отправки, даже если сообщение не прочитано. Панель и бэкапы останутся.",
+                keyboard(
+                    *[choices[i : i + 2] for i in range(0, len(choices), 2)], back="notifications"
+                ),
+                banner="notify",
+            )
+        if len(parts) == 3 and parts[1] == "ttl" and parts[2] in map(str, TTL):
+            with db.connection() as conn:
+                conn.execute(
+                    "UPDATE settings SET notice_ttl=? WHERE chat_id=?", (int(parts[2]), uid)
+                )
         if kind == "notify" and parts[1] in (
+            "notify_release",
             "notify_disconnect",
             "notify_ipc",
             "summary_interval",

@@ -8,7 +8,7 @@ from app.database import db
 from app.emoji import deliver
 from app.formatting import b, c, escaped, it
 from app.keyboards.main_kb import dashboard_inline_keyboard
-from app.services import plans, sessions
+from app.services import plans, releases, sessions
 from app.services.accounts import update_idle_config
 from app.services.asf_api import IPCError, Rejected, execute, fetch_bots
 from app.services.fleet import select, status
@@ -69,7 +69,7 @@ def build_daily_summary(chat_id=OWNER_ID, result=None):
 
 def notify(bot, uid, message, reply_markup=None):
     try:
-        deliver(
+        sent = deliver(
             lambda text, kb: bot.send_message(uid, text, reply_markup=kb),
             message,
             reply_markup,
@@ -78,6 +78,10 @@ def notify(bot, uid, message, reply_markup=None):
     except Exception:
         log.warning("Telegram notification failed")
         return False
+    try:
+        releases.remember(uid, sent.message_id, message)
+    except Exception:
+        log.warning("Cannot schedule notification deletion")
     return True
 
 

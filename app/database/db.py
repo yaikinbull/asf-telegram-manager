@@ -59,10 +59,25 @@ def initialize():
           initial REAL, goal REAL, elapsed REAL NOT NULL DEFAULT 0,
           observed REAL, state TEXT NOT NULL DEFAULT 'waiting'
         );
+        CREATE TABLE IF NOT EXISTS notice_archive (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,chat_id INTEGER NOT NULL,created INTEGER NOT NULL,body TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS notice_user ON notice_archive(chat_id,id);
+        CREATE INDEX IF NOT EXISTS notice_age ON notice_archive(created);
+        CREATE TABLE IF NOT EXISTS notice_queue (
+          chat_id INTEGER NOT NULL,mid INTEGER NOT NULL,due INTEGER NOT NULL,PRIMARY KEY(chat_id,mid)
+        );
+        CREATE INDEX IF NOT EXISTS notice_due ON notice_queue(due);
         CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
         conn.execute("BEGIN IMMEDIATE")
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(settings)")}
+        if "notify_release" not in columns:
+            conn.execute(
+                "ALTER TABLE settings ADD COLUMN notify_release INTEGER NOT NULL DEFAULT 1"
+            )
+        if "notice_ttl" not in columns:
+            conn.execute("ALTER TABLE settings ADD COLUMN notice_ttl INTEGER NOT NULL DEFAULT 0")
         if "button_colors" not in columns:
             conn.execute("ALTER TABLE settings ADD COLUMN button_colors INTEGER NOT NULL DEFAULT 1")
         if "emoji_set" not in columns:
@@ -208,7 +223,13 @@ def change_setting(uid, option):
             conn.execute("UPDATE settings SET bot_filter=? WHERE chat_id=?", (option, uid))
         elif option in ("motion", "lime", "standard"):
             conn.execute("UPDATE settings SET emoji_set=? WHERE chat_id=?", (option, uid))
-        elif option in ("notify_ipc", "notify_disconnect", "compact", "button_colors"):
+        elif option in (
+            "notify_release",
+            "notify_ipc",
+            "notify_disconnect",
+            "compact",
+            "button_colors",
+        ):
             conn.execute(f"UPDATE settings SET {option}=1-{option} WHERE chat_id=?", (uid,))
         elif option == "summary_interval":
             conn.execute(

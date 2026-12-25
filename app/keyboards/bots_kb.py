@@ -95,11 +95,16 @@ def twofa_inline_keyboard(page=0, total=1):
 
 
 def notification_keyboard(options):
+    from app.services.releases import TTL
+
     kb = types.InlineKeyboardMarkup()
     for field, text in (
         ("notify_disconnect", "Вылет аккаунтов"),
         ("notify_ipc", "Связь с ASF"),
         ("summary_interval", "Авто-сводка"),
+        ("notify_release", "Обновления PULSE"),
     ):
         kb.row(button(("✅ " if options[field] else "❌ ") + text, "notify:" + field))
+    kb.row(button("⏱ Автоудаление · " + TTL[options["notice_ttl"]], "notify:ttl"))
+    kb.row(button("📖 Архив · 30 дней", "notify:archive:0"))
     return footer(kb, "settings")

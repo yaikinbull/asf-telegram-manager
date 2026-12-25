@@ -3,6 +3,7 @@ from copy import copy
 from types import SimpleNamespace
 
 from app import config
+from app.services.releases import BUILD
 from app.database import db
 from app.formatting import escaped
 from app.handlers import bots, dashboard, fleet, games, planner, system
@@ -90,7 +91,13 @@ def handle_callbacks(bot, call):
     ):
         bot.answer_callback_query(call.id)
         if data == "settings":
-            return render(bot, uid, "⚙️ <b>Настройки</b>", settings_keyboard(), banner="settings")
+            return render(
+                bot,
+                uid,
+                f"⚙️ <b>Настройки</b>\nВерсия · <code>{BUILD}</code>",
+                settings_keyboard(),
+                banner="settings",
+            )
         if data == "backups":
             return render(
                 bot,

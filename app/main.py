@@ -12,7 +12,8 @@ from app.handlers.access import admin_only
 from app.handlers.callbacks import handle_callbacks
 from app.handlers.start import handle_message
 from app.services.logging_setup import setup_logging
-from app.services.monitor import monitor_asf
+from app.services.monitor import monitor_asf, notify
+from app.services.releases import maintain
 
 
 def safe_log(record):
@@ -46,6 +47,8 @@ def main():
     previous = signal.signal(signal.SIGTERM, shutdown)
     worker = threading.Thread(target=monitor_asf, args=(bot, stop), name="monitor")
     worker.start()
+    cleaner = threading.Thread(target=maintain, args=(bot, stop, notify), name="notifications")
+    cleaner.start()
     try:
         try:
             bot.set_my_commands(
@@ -71,6 +74,7 @@ def main():
         stop.set()
         bot.stop_bot()
         worker.join()
+        cleaner.join()
         signal.signal(signal.SIGTERM, previous)
         log.info("Bot stopped")
 
