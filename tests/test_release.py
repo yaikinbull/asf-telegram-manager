@@ -549,3 +549,35 @@ def test_banner_effects(isolated, monkeypatch):
             gif.seek(40)
             assert ImageChops.difference(first, gif.convert("RGB")).getbbox()
     assert banner_fx.animate(b"broken", "snow", False) is None
+
+
+def test_reuse_animation(isolated, monkeypatch):
+    from app.services import banner_fx
+    from app.handlers.common import render
+    from telebot.apihelper import ApiTelegramException
+
+    bot = Mock()
+    bot.send_animation.return_value.message_id = 18
+    bot.send_animation.return_value.animation.file_id = "first"
+    with isolated.connection() as conn:
+        conn.execute("UPDATE settings SET banner_fx='snow' WHERE chat_id=1")
+    encode = Mock(return_value=banner_fx.Animation(b"gif"))
+    monkeypatch.setattr(banner_fx, "animate", encode)
+    render(bot, 1, "A", cover=b"1")
+    render(bot, 1, "B", cover=b"1")
+    assert bot.edit_message_media.call_args.kwargs["media"].media == "first"
+    assert encode.call_count == 1
+    bot.edit_message_media.return_value.animation.file_id = "second"
+    render(bot, 1, "C", cover=b"2")
+    assert encode.call_count == 2
+    render(bot, 1, "D", cover=b"2", replace=True)
+    assert bot.send_animation.call_args.args[1] == "second"
+    bot.edit_message_media.side_effect = [
+        ApiTelegramException(
+            "editMessageMedia", None, {"error_code": 400, "description": "wrong file identifier"}
+        ),
+        True,
+    ]
+    render(bot, 1, "E", cover=b"1")
+    assert encode.call_count == 3
+    assert not bot.send_photo.called

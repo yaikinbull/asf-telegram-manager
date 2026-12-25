@@ -3,6 +3,7 @@
 import math
 import random
 from functools import lru_cache
+from hashlib import sha256
 from io import BytesIO
 from threading import BoundedSemaphore
 
@@ -120,3 +121,42 @@ def animate(source, mode, dense):
         return None
     finally:
         _slot.release()
+
+
+class _Upload:
+    """Only keep Telegram's reusable identifier, never the source or caption."""
+
+    file_id = None
+
+
+@lru_cache(maxsize=128)
+def _upload(bot, digest, mode, dense):
+    return _Upload()
+
+
+class MenuAnimation:
+    def __init__(self, bot, source, mode, dense):
+        self.media = None
+        self.cached = False
+        if mode not in ("snow", "sparks"):
+            return
+        try:
+            self.data = source if isinstance(source, bytes) else source.read_bytes()
+        except OSError:
+            return
+        self.options = mode, dense
+        self.upload = _upload(bot, sha256(self.data).digest(), mode, dense)
+        self.media = self.upload.file_id
+        self.cached = bool(self.media)
+        if not self.cached:
+            self.media = animate(self.data, *self.options)
+
+    def refresh(self):
+        self.upload.file_id = None
+        self.cached = False
+        self.media = animate(self.data, *self.options)
+
+    def remember(self, message):
+        file_id = getattr(getattr(message, "animation", None), "file_id", None)
+        if isinstance(file_id, str) and file_id:
+            self.upload.file_id = file_id

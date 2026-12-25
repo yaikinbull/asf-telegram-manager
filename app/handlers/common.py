@@ -1,6 +1,6 @@
 """One interactive message per private chat. Background notifications stay independent."""
 
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from io import BytesIO
 from pathlib import Path
 from threading import Timer
@@ -62,6 +62,10 @@ def _save_panel(uid, mid, header):
 
 
 def _photo(path):
+    if isinstance(path, banner_fx.MenuAnimation):
+        if path.cached:
+            return nullcontext(path.media)
+        path = path.media
     if isinstance(path, bytes):
         stream = BytesIO(path)
         stream.name = getattr(path, "name", "cover.jpg")
@@ -75,13 +79,15 @@ def _edit(bot, uid, mid, path, text, markup):
             with _photo(path) as photo:
                 kind = (
                     InputMediaAnimation
-                    if isinstance(path, banner_fx.Animation)
+                    if isinstance(path, banner_fx.MenuAnimation)
                     else InputMediaPhoto
                 )
                 media = kind(photo, caption=text, parse_mode="HTML")
-                bot.edit_message_media(
+                result = bot.edit_message_media(
                     media=media, chat_id=uid, message_id=mid, reply_markup=markup
                 )
+                if isinstance(path, banner_fx.MenuAnimation):
+                    path.remember(result)
         else:
             bot.edit_message_text(text=text, chat_id=uid, message_id=mid, reply_markup=markup)
     except Exception as exc:
@@ -116,17 +122,20 @@ def render(bot, uid, text, reply_markup=None, *, replace=False, banner="home", c
         options = conn.execute(
             "SELECT banner_fx,fx_dense FROM settings WHERE chat_id=?", (uid,)
         ).fetchone()
-    animation = banner_fx.animate(path, *options) if options else None
+    animation = banner_fx.MenuAnimation(bot, path, *options) if options else None
 
     def send(body, markup):
         args = bot, uid, mid, old_header, body, markup, replace, banner, split
         try:
-            if animation:
+            while animation and animation.media:
                 try:
                     return _render(*args, animation)
                 except ApiTelegramException as exc:
                     if exc.error_code != 400:
                         raise
+                    if not animation.cached:
+                        break
+                    animation.refresh()
             return _render(*args, cover)
         except ApiTelegramException as exc:
             if (
@@ -148,7 +157,7 @@ def _render(bot, uid, mid, old_header, text, reply_markup, replace, banner, spli
     path = ASSETS / (banner + ".jpg")
     if not path.is_file():
         path = None
-    if cover and (not split or isinstance(cover, banner_fx.Animation)):
+    if cover and (not split or isinstance(cover, banner_fx.MenuAnimation)):
         path = cover
     if mid and not replace:
         if split and old_header and path:
@@ -172,18 +181,23 @@ def _render(bot, uid, mid, old_header, text, reply_markup, replace, banner, spli
             conn.execute("INSERT OR REPLACE INTO metadata VALUES(?, '1')", (f"inline:{uid}",))
     header = None
     if path:
-        send_media = bot.send_animation if isinstance(path, banner_fx.Animation) else bot.send_photo
+        send_media = (
+            bot.send_animation if isinstance(path, banner_fx.MenuAnimation) else bot.send_photo
+        )
         with _photo(path) as photo:
             if split:
-                header = send_media(uid, photo, disable_notification=True).message_id
+                result = send_media(uid, photo, disable_notification=True)
+                header = result.message_id
             else:
-                sent = send_media(
+                result = sent = send_media(
                     uid,
                     photo,
                     caption=text,
                     parse_mode="HTML",
                     reply_markup=reply_markup,
                 )
+            if isinstance(path, banner_fx.MenuAnimation):
+                path.remember(result)
     if split or not path:
         try:
             sent = bot.send_message(uid, text, reply_markup=reply_markup)
