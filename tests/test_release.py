@@ -542,7 +542,9 @@ def test_banner_effects(isolated, monkeypatch):
     for mode in ("snow", "sparks"):
         data = banner_fx.animate(ASSETS / "home.jpg", mode, True)
         with Image.open(BytesIO(data)) as gif:
-            assert gif.n_frames == 48 and gif.info["loop"] == 0
+            count, delay = (150, 40) if mode == "snow" else (48, 80)
+            assert gif.n_frames == count and gif.info["loop"] == 0
+            assert gif.info["duration"] == delay
             first = gif.convert("RGB")
             gif.seek(40)
             assert ImageChops.difference(first, gif.convert("RGB")).getbbox()

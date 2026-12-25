@@ -13,7 +13,7 @@ except ImportError:
 
 MODES = {"off": "Выкл", "snow": "Снег", "sparks": "Искры"}
 _slot = BoundedSemaphore(1)
-FRAMES = 48
+TIMING = {"snow": (150, 40), "sparks": (48, 80)}
 
 
 class Animation(bytes):
@@ -34,9 +34,10 @@ def _frame(base, particles, snow, t):
     for x, y, depth, phase in particles:
         near = depth > 0.84
         if snow:
-            # One full fall for distant flakes, two for the foreground.
-            cy = (y + t * (2 if near else 1)) % 1
-            cx = (x + 0.024 * math.sin(math.tau * t + phase) + 0.065 * cy) % 1
+            # A single traversal with periodic wind and velocity, including at the seam.
+            angle = math.tau * t + phase
+            cy = (y + t + 0.024 * math.sin(angle)) % 1
+            cx = (x + (0.009 + 0.012 * depth) * math.sin(angle) + 0.04 * cy) % 1
         else:
             cy = (y - t) % 1
             cx = (x + 0.19 * (1 - cy) + 0.012 * math.sin(math.tau * t + phase)) % 1
@@ -68,6 +69,7 @@ def _encode(data, mode, dense):
         pic.thumbnail((768, 360))
         base = pic.convert("RGB").quantize(248, method=Image.Quantize.FASTOCTREE)
     snow = mode == "snow"
+    frames_count, delay = TIMING[mode]
     palette = base.getpalette()[:744]
     palette.extend([0] * (744 - len(palette)))
     target = (238, 250, 255) if snow else (195, 255, 78)
@@ -78,8 +80,8 @@ def _encode(data, mode, dense):
 
     def deltas():
         previous = None
-        for i in range(FRAMES):
-            current = _frame(base, particles, snow, i / FRAMES)
+        for i in range(frames_count):
+            current = _frame(base, particles, snow, i / frames_count)
             if previous is None:
                 yield current
             else:
@@ -100,7 +102,7 @@ def _encode(data, mode, dense):
         save_all=True,
         append_images=frames,
         loop=0,
-        duration=80,
+        duration=delay,
         optimize=False,
         disposal=1,
         transparency=248,
