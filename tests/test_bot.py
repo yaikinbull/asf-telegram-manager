@@ -571,6 +571,27 @@ with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.tele
         self.assertEqual(text.count("осталось"), 2)
         ElementTree.fromstring("<root>" + text + "</root>")
 
+    def test_setup_and_game_history(self):
+        from app.services import sessions
+        import time
+
+        self.send("/start")
+        self.assertIn("Автосводка", self.labels())
+        before = db.settings()[2]["compact"]
+        self.click("setup:compact")
+        self.assertNotEqual(before, db.settings()[2]["compact"])
+        self.click("setup:compact")
+        self.click("setup:done")
+        self.send("/start")
+        self.assertIn("Аккаунты", self.labels())
+        self.click("view_summary")
+        self.assertIn("История игр", self.labels())
+        sessions.record({("<one>", "570")}, time.time())
+        self.click("sessions:7:0")
+        self.assertIn("&lt;one&gt; · Dota 2", self.panel()[0])
+        self.click("sessions:30:0")
+        self.assertIn("30 дн.", self.panel()[0])
+
     def test_home_and_server(self):
         self.send("/start")
         self.assertNotIn("/help", self.panel()[0])

@@ -14,9 +14,16 @@ def invalidate(uid):
     _pending.pop(uid, None)
 
 
-def ask(bot, uid, prompt, action):
+def ask(bot, uid, prompt, action, *, cover=None):
     token = token_hex(12)
-    sent = render(bot, uid, prompt, reply_markup=confirm_keyboard(token), banner="confirm")
+    sent = render(
+        bot,
+        uid,
+        prompt,
+        reply_markup=confirm_keyboard(token),
+        banner="confirm",
+        cover=cover,
+    )
     _pending[uid] = (sent.message_id, token, monotonic() + 300, action)
 
 

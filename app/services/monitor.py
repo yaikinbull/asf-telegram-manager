@@ -8,6 +8,7 @@ from app.database import db
 from app.emoji import deliver
 from app.formatting import b, c, escaped, it
 from app.keyboards.main_kb import dashboard_inline_keyboard
+from app.services import sessions
 from app.services.accounts import update_idle_config
 from app.services.asf_api import IPCError, Rejected, execute, fetch_bots
 from app.services.fleet import select, status
@@ -184,6 +185,7 @@ def monitor_asf(bot, stop):
             due = any(g["end_ts"] <= time.time() for g in db.pending())
             if offline or reports or due or time.monotonic() >= next_check:
                 result = fetch_bots()
+                sessions.observe(result)
                 next_check = time.monotonic() + 180
                 if due:
                     expire_goals(bot, stop)
@@ -206,6 +208,7 @@ def monitor_asf(bot, stop):
                     ):
                         db.advance_summary(uid)
         except IPCError as exc:
+            sessions.observe({})
             delay = retry
             retry = min(600, retry * 2)
             if not offline:

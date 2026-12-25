@@ -31,6 +31,7 @@ def main_keyboard():
 def dashboard_inline_keyboard():
     return keyboard(
         [("🤖 Аккаунты", "view_status"), ("⏱ Таймеры", "page:timers:0")],
+        [("📈 История игр", "sessions:7:0")],
         [("За сутки", "day"), ("За неделю", "week")],
     )
 
@@ -43,5 +44,5 @@ def settings_keyboard():
     return keyboard(
         [("🔔 Уведомления", "notifications"), ("📦 Бэкапы", "backups")],
         [("🎨 Отображение", "display"), ("ℹ️ О боте", "about")],
-        [("📖 Помощь", "help")],
+        [("🎛 Быстрый старт", "setup:open"), ("📖 Помощь", "help")],
     )

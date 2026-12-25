@@ -19,7 +19,14 @@ def search_steam_app(query):
         return q, f"AppID {q}"
     try:
         return _lookup(q.casefold())
-    except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, AttributeError):
+    except (
+        requests.RequestException,
+        ValueError,
+        KeyError,
+        IndexError,
+        TypeError,
+        AttributeError,
+    ):
         return None, None
 
 
@@ -45,3 +52,40 @@ def app_title(app_id):
     )
     response.raise_for_status()
     return str(response.json()[app_id]["data"]["name"])
+
+
+def cover(app_id):
+    """Only request Steam's public JPEG for a single valid AppID."""
+    import time
+
+    if not (app_id.isascii() and app_id.isdigit() and len(app_id) <= 10 and int(app_id)):
+        return None
+    return _header(app_id, int(time.monotonic() // 300))
+
+
+@lru_cache(maxsize=48)
+def _header(app_id, period):
+    url = f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app_id}/header.jpg"
+    try:
+        response = requests.get(url, timeout=(2, 3), stream=True, allow_redirects=False)
+        try:
+            if (
+                response.status_code != 200
+                or response.headers.get("Content-Type", "").lower() != "image/jpeg"
+            ):
+                return None
+            data = response.raw.read(512 * 1024 + 1)
+            if (
+                len(data) <= 512 * 1024
+                and data.startswith(b"\xff\xd8\xff")
+                and data.endswith(b"\xff\xd9")
+            ):
+                return data
+        finally:
+            response.close()
+    except (
+        requests.RequestException,
+        OSError,
+        requests.packages.urllib3.exceptions.HTTPError,
+    ):
+        return None

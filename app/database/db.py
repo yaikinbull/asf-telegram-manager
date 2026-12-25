@@ -41,6 +41,13 @@ def initialize():
           event_type TEXT NOT NULL, message TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS recent ON events_log(created_at);
+        CREATE TABLE IF NOT EXISTS game_sessions (
+          id INTEGER PRIMARY KEY, bot_name TEXT NOT NULL, app_id TEXT NOT NULL,
+          started REAL NOT NULL, last_seen REAL NOT NULL, active INTEGER NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS playing ON game_sessions(bot_name, app_id)
+          WHERE active=1;
+        CREATE INDEX IF NOT EXISTS session_time ON game_sessions(last_seen);
         CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
         conn.execute("BEGIN IMMEDIATE")

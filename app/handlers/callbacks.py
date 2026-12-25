@@ -1,3 +1,4 @@
+import re
 from copy import copy
 from types import SimpleNamespace
 
@@ -39,6 +40,13 @@ def handle_callbacks(bot, call):
         call.message = copy(call.message)
         call.message.message_id = mid
     USER_WIZARD.pop(uid, None)
+    history = re.fullmatch(r"sessions:(1|7|30):([0-9]{1,8})", data)
+    if history:
+        bot.answer_callback_query(call.id)
+        return dashboard.history(bot, uid, *map(int, history.groups()))
+    if data.startswith("setup:"):
+        bot.answer_callback_query(call.id)
+        return dashboard.setup(bot, uid, data[6:])
     if data in ("home", "cancel"):
         TARGET_BOT.pop((uid, mid), None)
         bot.answer_callback_query(call.id)
@@ -81,7 +89,7 @@ def handle_callbacks(bot, call):
             return render(
                 bot,
                 uid,
-                "ℹ️ <b>ASF Telegram Manager</b>\nУправление ArchiSteamFarm и мониторинг сервера.",
+                "ℹ️ <b>PULSE · ASF Telegram Manager</b>\nУправление ArchiSteamFarm и мониторинг сервера.",
                 keyboard(back="settings"),
                 banner="about",
             )

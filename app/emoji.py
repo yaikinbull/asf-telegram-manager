@@ -1,4 +1,4 @@
-"""Presentation layer for the PULSE • Lime Telegram custom emoji set."""
+"""Presentation layer for the PULSE • Motion Telegram custom emoji set."""
 
 import json
 import re

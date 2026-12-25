@@ -36,7 +36,7 @@ def handle_message(bot, message):
     ):
         USER_WIZARD.pop(chat_id, None)
         if command == "/start":
-            return dashboard.home(bot, chat_id, replace=True)
+            return dashboard.start(bot, chat_id)
         if command == "/help":
             render(
                 bot,

@@ -1,10 +1,12 @@
 """One interactive message per private chat. Background notifications stay independent."""
 
 from contextlib import suppress
+from io import BytesIO
 from pathlib import Path
 from threading import Timer
 from types import SimpleNamespace
 
+from telebot.apihelper import ApiTelegramException
 from telebot.types import InputMediaPhoto, ReplyKeyboardRemove
 
 from app.database import db
@@ -58,10 +60,18 @@ def _save_panel(uid, mid, header):
             conn.execute("DELETE FROM metadata WHERE key=?", (f"header:{uid}",))
 
 
+def _photo(path):
+    if isinstance(path, bytes):
+        stream = BytesIO(path)
+        stream.name = "cover.jpg"
+        return stream
+    return path.open("rb")
+
+
 def _edit(bot, uid, mid, path, text, markup):
     try:
         if path:
-            with path.open("rb") as photo:
+            with _photo(path) as photo:
                 media = InputMediaPhoto(photo, caption=text, parse_mode="HTML")
                 bot.edit_message_media(
                     media=media, chat_id=uid, message_id=mid, reply_markup=markup
@@ -86,25 +96,39 @@ def _edit(bot, uid, mid, path, text, markup):
     return True
 
 
-def render(bot, uid, text, reply_markup=None, *, replace=False, banner="home"):
+def render(bot, uid, text, reply_markup=None, *, replace=False, banner="home", cover=None):
     mid = current(uid)
     old_header = _header(uid)
     if not reply_markup:
         reply_markup = cancel_wizard_keyboard() if uid in USER_WIZARD else keyboard()
     split = len(text.encode("utf-16-le")) > 2048
-    return deliver(
-        lambda body, markup: _render(
-            bot, uid, mid, old_header, body, markup, replace, banner, split
-        ),
-        text,
-        reply_markup,
-    )
+
+    def send(body, markup):
+        args = bot, uid, mid, old_header, body, markup, replace, banner, split
+        try:
+            return _render(*args, cover)
+        except ApiTelegramException as exc:
+            if (
+                not cover
+                or split
+                or exc.error_code != 400
+                or not any(
+                    word in exc.description.lower()
+                    for word in ("photo", "image_process", "media_empty")
+                )
+            ):
+                raise
+            return _render(*args, None)
+
+    return deliver(send, text, reply_markup)
 
 
-def _render(bot, uid, mid, old_header, text, reply_markup, replace, banner, split):
+def _render(bot, uid, mid, old_header, text, reply_markup, replace, banner, split, cover):
     path = ASSETS / (banner + ".jpg")
     if not path.is_file():
         path = None
+    if cover and not split:
+        path = cover
     if mid and not replace:
         if split and old_header and path:
             edited = _edit(bot, uid, old_header, path, "", None) and _edit(
@@ -127,7 +151,7 @@ def _render(bot, uid, mid, old_header, text, reply_markup, replace, banner, spli
             conn.execute("INSERT OR REPLACE INTO metadata VALUES(?, '1')", (f"inline:{uid}",))
     header = None
     if path:
-        with path.open("rb") as photo:
+        with _photo(path) as photo:
             if split:
                 header = bot.send_photo(uid, photo, disable_notification=True).message_id
             else:

@@ -146,3 +146,60 @@ def test_pulse_fallback(isolated, monkeypatch):
     with pytest.raises(requests.Timeout):
         emoji.deliver(send, "🎮 Игры", kb)
     send.assert_called_once()
+
+
+def test_sessions_restart_and_gap(isolated):
+    from app.services import sessions
+
+    online = {"IsConnectedAndLoggedOn": True, "BotConfig": {"GamesPlayedWhileIdle": [570, 570]}}
+    farming = dict(online, CardsFarmer={"NowFarming": True, "CurrentGamesFarming": [{"AppID": 42}]})
+    active = set(
+        sessions.games(
+            {"first": online, "paused": dict(online, Paused=True), "farm": farming, "off": {}}
+        )
+    )
+    assert active == {("first", "570"), ("farm", "42")}
+    sessions.record(active, 100)
+    isolated.initialize()
+    sessions.record(active, 280)
+    sessions.record(active, 1000)
+    sessions.record(set(), 1010)
+    sessions.record(active, 1020)
+    buckets, rows, page, pages = sessions.report(1, 0, 1020)
+    assert sum(buckets) == 360 and pages == 2 and len(rows) == 5
+    assert sum(row["active"] for row in rows) == 2
+    assert sum(sessions.report(1, 0, 86400 + 180)[0]) == 200
+
+
+def test_steam_header(isolated, monkeypatch):
+    from app.services import games
+
+    games._header.cache_clear()
+    request = Mock()
+    monkeypatch.setattr(requests, "get", request)
+    assert games.cover("0") is None and games.cover("1,2") is None
+    request.assert_not_called()
+    response = request.return_value
+    response.status_code = 200
+    response.headers = {"Content-Type": "image/jpeg"}
+    response.raw.read.return_value = b"\xff\xd8\xffimage\xff\xd9"
+    assert games.cover("999") == response.raw.read.return_value
+    response.close.assert_called_once()
+    request.side_effect = requests.Timeout()
+    assert games.cover("888") is None
+
+
+def test_rejected_cover_keeps_confirmation(isolated):
+    from app.handlers.common import render
+    from telebot.apihelper import ApiTelegramException
+
+    bot = Mock()
+    error = ApiTelegramException(
+        "sendPhoto", None, {"error_code": 400, "description": "PHOTO_INVALID_DIMENSIONS"}
+    )
+    bot.send_photo.side_effect = [error, Mock(message_id=15)]
+    render(bot, 1, "Запустить?", banner="confirm", cover=b"bad")
+    first, retry = bot.send_photo.call_args_list
+    assert first.args[1].name == "cover.jpg"
+    assert str(retry.args[1].name).endswith("confirm.jpg")
+    assert retry.kwargs == first.kwargs

@@ -14,7 +14,7 @@ from app.keyboards.games_kb import games_inline_keyboard
 from app.keyboards.main_kb import cancel_wizard_keyboard, main_keyboard
 from app.services.accounts import get_bot_names, update_idle_config
 from app.services.asf_api import execute
-from app.services.games import GAMES, search_steam_app
+from app.services.games import GAMES, cover, search_steam_app
 
 
 def select_target(bot, call):
@@ -103,6 +103,7 @@ def play_game(bot, call):
             chat_id,
             f"Изменить Idle для {html.escape(t_bot)} — {html.escape(title)}?",
             apply_game,
+            cover=cover(app_id),
         )
         return
 
@@ -135,6 +136,7 @@ def process_game(bot, chat_id, text, state, mode):
                 + c("33")
                 + "):",
                 banner="timers",
+                cover=cover(aid),
             )
             return
         elif step == "hours":
@@ -189,6 +191,7 @@ def process_game(bot, chat_id, text, state, mode):
                 chat_id,
                 f"Изменить Idle для {html.escape(t_bot)}, запустить {html.escape(title)} и убрать через {hrs:g} ч.?",
                 apply_game,
+                cover=cover(aid),
             )
             return
     if mode == "game_search":
@@ -236,5 +239,6 @@ def process_game(bot, chat_id, text, state, mode):
             chat_id,
             f"Заменить Idle для {escaped(t_bot, 200)}?\n" + "\n".join(found_names),
             apply_game,
+            cover=cover(ids_csv),
         )
         return
