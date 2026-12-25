@@ -4,8 +4,8 @@ import time
 from app.database import db
 from app.formatting import c, escaped
 from app.handlers.common import expire_guard, render, safe_edit
-from app.handlers.state import SEARCH as _search
 from app.handlers.state import ADMIN_LOCKS, LIST_PAGE, USER_WIZARD
+from app.handlers.state import SEARCH as _search
 from app.keyboards.bots_kb import (
     account_keyboard,
     filters,
@@ -20,6 +20,8 @@ from app.keyboards.main_kb import (
     dashboard_inline_keyboard,
     keyboard,
 )
+from app.services import cards as banners
+from app.services import plans, steam
 from app.services.accounts import get_bot_names
 from app.services.asf_api import IPCError, fetch_bots, send_asf_command
 from app.services.fleet import flags, idle_title, page_of, select, status
@@ -166,7 +168,11 @@ def route(bot, call):
         )
         if not rows:
             text += "Нет активных таймеров."
-        kb = keyboard([("➕ Таймер", "games"), ("Очистить", "clear")], back=None)
+        kb = keyboard(
+            [("➕ Таймер", "games"), ("Очистить", "clear")],
+            [("📖 Мои планы", "plans:0")],
+            back=None,
+        )
         navigate(kb, "timers", page, total)
         from app.keyboards.main_kb import footer
 
@@ -206,9 +212,14 @@ def menu(bot, call, name, feedback=None):
     cards = sum(g.get("CardsRemaining", 0) for g in farmer.get("GamesToFarm") or []) or farmer.get(
         "CardsRemaining", 0
     )
+    active = plans.active_games().get(name)
+    if active and online:
+        titles = [active[1]]
     state = (
         "🔴 Оффлайн"
         if not online
+        else "🟢 Игра по плану"
+        if active
         else "⏸ Пауза"
         if paused
         else "🟢 Фарм карточек"
@@ -216,6 +227,15 @@ def menu(bot, call, name, feedback=None):
         else "🟢 В сети · Idle"
     )
     text = f"🤖 <b>{escaped(name, 180)}</b>\n{state}\n🎮 {escaped(', '.join(titles) or '—', 300)}\n🃏 Осталось карт: {escaped(cards, 12)}"
+    nick, level, avatar, actual = steam.profile(info, name)
+    game = actual or (", ".join(titles) if online and (active or not paused) else "")
+    sid = steam.steam_id(info)
+    if sid:
+        text += f'\n<a href="https://steamcommunity.com/profiles/{sid}/">{escaped(nick, 96)}</a>'
+    if level is not None:
+        text += f" · Уровень {level}"
+    if actual:
+        text += "\nSteam · " + escaped(actual, 100)
     timers = [g for g in db.pending() if g["bot"] in (name, "ASF")]
     text += "\n⏱ Таймер: " + (
         f"{max(0, (timers[0]['end_ts'] - time.time()) / 3600):.1f} ч." if timers else "нет"
@@ -226,4 +246,5 @@ def menu(bot, call, name, feedback=None):
         text,
         account_keyboard(key(name), online, paused, LIST_PAGE.get((uid, "status"), 0)),
         banner="account",
+        cover=banners.account(nick, level, avatar, state.split(" ", 1)[1], game, online),
     )

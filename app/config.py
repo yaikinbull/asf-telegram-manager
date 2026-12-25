@@ -52,3 +52,5 @@ PULSE_EMOJI = (
     if PULSE_EMOJI == "auto"
     else PULSE_EMOJI in ("1", "true", "yes")
 )
+
+STEAM_WEB_API_KEY = os.getenv("STEAM_WEB_API_KEY", "").strip()

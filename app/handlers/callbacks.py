@@ -5,12 +5,12 @@ from types import SimpleNamespace
 from app import config
 from app.database import db
 from app.formatting import escaped
-from app.handlers import bots, dashboard, fleet, games, system
+from app.handlers import bots, dashboard, fleet, games, planner, system
 from app.handlers.common import current, remember, render
 from app.handlers.confirmation import STALE, resolve
 from app.handlers.start import handle_message
 from app.handlers.state import TARGET_BOT, USER_WIZARD
-from app.keyboards.games_kb import favorites, games_inline_keyboard
+from app.keyboards.games_kb import games_inline_keyboard
 from app.keyboards.main_kb import keyboard, settings_keyboard
 from app.services.games import GAMES
 
@@ -41,6 +41,11 @@ def handle_callbacks(bot, call):
         call.message = copy(call.message)
         call.message.message_id = mid
     USER_WIZARD.pop(uid, None)
+    if re.fullmatch(
+        r"favadd|presets|plan:(goal|week)|(?:library|plans|planstop|favplay|favdel):[0-9]{1,18}",
+        data,
+    ):
+        return planner.route(bot, call)
     history = re.fullmatch(r"sessions:(1|7|30):([0-9]{1,8})", data)
     if history:
         bot.answer_callback_query(call.id)
@@ -131,12 +136,14 @@ def handle_callbacks(bot, call):
         target = TARGET_BOT.get((uid, mid))
         if not target:
             return dashboard.home(bot, uid)
+        if data == "favorites":
+            return planner.library(bot, uid, target)
         return render(
             bot,
             uid,
             "🎮 <b>Игры</b>\n👤 " + ("Все аккаунты" if target == "ASF" else escaped(target, 120)),
-            favorites() if data == "favorites" else games_inline_keyboard(),
-            banner="favorites" if data == "favorites" else "games",
+            games_inline_keyboard(),
+            banner="games",
         )
     if data == "notifications" or data.startswith(
         ("filters:", "notify:", "filter:", "compact:", "page:", "search:")

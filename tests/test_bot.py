@@ -112,6 +112,53 @@ class BotTests(unittest.TestCase):
             self.assertNotIn("style", cancel)
             self.click("confirm_cancel")
 
+    def test_planner_flow(self):
+        from app.services import plans
+
+        (accounts / "solo.json").write_text("{}")
+        self.click("target_solo")
+        self.click("plan:goal")
+        self.send("570")
+        self.assertIn("Часы Steam недоступны", self.panel()[0])
+        self.send("90,5")
+        self.send("90")
+        self.assertIn("больше", self.panel()[0])
+        self.send("100")
+        self.assertIn("9.50", self.panel()[0])
+        self.assertFalse(plans.all_plans())
+        self.click(self.yes())
+        (row,) = plans.all_plans()
+        self.assertEqual(row["initial"], 90.5)
+        self.click("planstop:" + str(row["id"]))
+        self.click(self.yes())
+        self.assertFalse(plans.all_plans())
+        self.click("target_solo")
+        self.click("plan:week")
+        self.send("570")
+        self.send("67 19:00-23:00")
+        self.click(self.yes())
+        (row,) = plans.all_plans()
+        self.assertEqual(row["days"], "67")
+        plans.cancel(row["id"])
+
+    def test_personal_games_flow(self):
+        from app.database import favorites
+
+        self.click("games")
+        self.click("favorites")
+        self.click("favadd")
+        self.send("570")
+        self.click(self.yes())
+        (row,) = favorites.items(2)
+        self.click("favplay:" + str(row["id"]))
+        self.assertIn("Dota 2", self.panel()[0])
+        self.click("confirm_cancel")
+        self.click("games")
+        self.click("favorites")
+        self.click("favdel:" + str(row["id"]))
+        self.click(self.yes())
+        self.assertFalse(favorites.items(2))
+
     def test_banners(self):
         self.send("/start")
         self.assertEqual(Path(self.bot.send_photo.call_args.args[1].name).name, "home.jpg")

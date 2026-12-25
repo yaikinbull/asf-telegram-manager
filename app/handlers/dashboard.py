@@ -5,7 +5,7 @@ from app.formatting import escaped
 from app.handlers import fleet
 from app.handlers.common import render, safe_edit
 from app.keyboards.main_kb import dashboard_inline_keyboard, keyboard
-from app.services import sessions
+from app.services import cards, sessions
 from app.services.fleet import TITLES
 from app.services.monitor import build_daily_summary
 
@@ -35,12 +35,22 @@ def home(bot, uid, replace=False):
     from app.keyboards.main_kb import main_keyboard
     from app.services.asf_api import IPCError, fetch_bots
     from app.services.fleet import flags
-    from app.services.system_ops import brief_stats
+    from app.services.system_ops import metrics
+
+    cover = None
+    cpu = ram = None
+    try:
+        cpu, used, size = metrics()
+        ram = round(100 * used / size)
+        health = f"🖥 CPU {cpu}%  ·  RAM {ram}%"
+    except (OSError, ValueError, KeyError, ZeroDivisionError):
+        health = "🖥 Метрики недоступны"
 
     try:
         accounts = fetch_bots()
         counts = [flags(x) for x in accounts.values()]
         online, farming, paused = map(sum, zip(*counts)) if counts else (0, 0, 0)
+        cover = cards.farm(len(accounts), online, farming, paused, cpu, ram)
         stats = (
             f"🟢 ASF работает  ·  {online}/{len(accounts)} в сети\n"
             f"🃏 Фармят: {farming}  ·  Idle: {online - farming - paused}  ·  ⏸ {paused}"
@@ -50,15 +60,11 @@ def home(bot, uid, replace=False):
     return render(
         bot,
         uid,
-        "🎛 <b>Управление фермой</b>\n\n"
-        + stats
-        + "\n\n"
-        + brief_stats()
-        + "  ·  "
-        + strftime("%H:%M"),
+        "🎛 <b>Управление фермой</b>\n\n" + stats + "\n\n" + health + "  ·  " + strftime("%H:%M"),
         main_keyboard(),
         replace=replace,
         banner="home",
+        cover=cover,
     )
 
 

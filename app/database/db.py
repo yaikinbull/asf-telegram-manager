@@ -48,6 +48,17 @@ def initialize():
         CREATE UNIQUE INDEX IF NOT EXISTS playing ON game_sessions(bot_name, app_id)
           WHERE active=1;
         CREATE INDEX IF NOT EXISTS session_time ON game_sessions(last_seen);
+        CREATE TABLE IF NOT EXISTS favorites (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL,
+          app_id TEXT NOT NULL, title TEXT NOT NULL, UNIQUE(chat_id,app_id)
+        );
+        CREATE TABLE IF NOT EXISTS game_plans (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL,
+          bot_name TEXT UNIQUE NOT NULL, app_id TEXT NOT NULL, title TEXT NOT NULL,
+          days TEXT NOT NULL DEFAULT '', start_min INTEGER, end_min INTEGER,
+          initial REAL, goal REAL, elapsed REAL NOT NULL DEFAULT 0,
+          observed REAL, state TEXT NOT NULL DEFAULT 'waiting'
+        );
         CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
         conn.execute("BEGIN IMMEDIATE")

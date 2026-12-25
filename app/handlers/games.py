@@ -12,6 +12,7 @@ from app.handlers.state import TARGET_BOT, USER_WIZARD
 from app.keyboards.bots_kb import key as account_key
 from app.keyboards.games_kb import games_inline_keyboard
 from app.keyboards.main_kb import cancel_wizard_keyboard, main_keyboard
+from app.services import plans
 from app.services.accounts import get_bot_names, update_idle_config
 from app.services.asf_api import execute
 from app.services.games import GAMES, cover, search_steam_app
@@ -70,16 +71,17 @@ def set_goal(bot, call):
     )
 
 
-def play_game(bot, call):
+def play_game(bot, call, favorite=None):
     chat_id, msg_id = call.message.chat.id, call.message.message_id
     data = call.data
     key = data.replace("game_", "")
-    if key in GAMES:
-        title, app_id = GAMES[key]
+    if favorite or key in GAMES:
+        title, app_id = (favorite["title"], favorite["app_id"]) if favorite else GAMES[key]
         t_bot = TARGET_BOT[chat_id, call.message.message_id]
         bot.answer_callback_query(call.id, "Требуется подтверждение")
 
         def apply_game():
+            plans.check_free(t_bot)
             res = execute(f"play {t_bot} {app_id}")
             update_idle_config(t_bot, app_id, mode="set")
             safe_edit(
@@ -164,6 +166,7 @@ def process_game(bot, chat_id, text, state, mode):
             def apply_game():
                 end_ts = time.time() + hrs * 3600.0
                 end_dt = datetime.datetime.fromtimestamp(end_ts).strftime("%d.%m %H:%M")
+                plans.check_free(t_bot)
                 execute(f"play {t_bot} {aid}")
                 update_idle_config(t_bot, aid, mode="set")
                 db.schedule(
@@ -220,6 +223,7 @@ def process_game(bot, chat_id, text, state, mode):
         ids_csv = ",".join(found_ids)
 
         def apply_game():
+            plans.check_free(t_bot)
             res = execute(f"play {t_bot} {ids_csv}")
             update_idle_config(t_bot, ids_csv, mode="set")
             msg = (

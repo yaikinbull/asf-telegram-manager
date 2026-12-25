@@ -241,3 +241,150 @@ def test_upgrade_appearance(isolated):
     assert isolated.appearance(1) == (1, "motion")
     assert isolated.settings()[1]["bot_filter"] == "farm"
     assert isolated.settings()[1]["compact"] == 0
+
+
+def test_dynamic_cards(isolated):
+    from app.services import cards
+    from io import BytesIO
+    from PIL import Image
+
+    first = cards.farm(102, 90, 35, 3, 10, 75)
+    second = cards.farm(102, 91, 36, 3, 20, 75)
+    assert first != second
+    for data in (
+        first,
+        second,
+        cards.account("Алекс <&>", 42, None, "В сети", "Dota 2", True),
+        cards.account("User", None, b"broken", "Оффлайн", "", False),
+    ):
+        with Image.open(BytesIO(data)) as img:
+            assert img.size == (960, 420) and img.format == "JPEG"
+            img.verify()
+
+
+def test_steam_data(isolated, monkeypatch):
+    from app.services import steam
+    from app import config
+
+    sid = "76561198000000000"
+    monkeypatch.setattr(config, "STEAM_WEB_API_KEY", "test")
+    steam._profile.cache_clear()
+    get = Mock()
+    monkeypatch.setattr(requests, "get", get)
+    get.return_value.status_code = 200
+    get.return_value.json.side_effect = [
+        {"response": {"players": [{"personaname": "Hero", "gameextrainfo": "Portal"}]}},
+        {"response": {"player_level": 15}},
+        {"response": {"games": [{"appid": 570, "playtime_forever": 90}]}},
+        {"response": {}},
+    ]
+    assert steam.profile({"s_SteamID": sid}, "a") == ("Hero", 15, None, "Portal")
+    assert steam.hours(sid, "570") == 1.5
+    assert steam.hours(sid, "570") is None
+    get.side_effect = requests.Timeout()
+    assert steam.hours(sid, "570") is None
+    assert not get.call_args.kwargs["allow_redirects"]
+
+
+def test_favorites_private(isolated):
+    from app.database import favorites
+
+    favorites.save(1, "570", "Dota 2")
+    favorites.save(1, "570", "Other")
+    isolated.initialize()
+    (row,) = favorites.items(1)
+    assert row["title"] == "Dota 2"
+    assert not favorites.find(2, row["id"])
+    favorites.delete(2, row["id"])
+    assert favorites.find(1, row["id"])
+    favorites.delete(1, row["id"])
+    assert not favorites.items(1)
+
+
+def test_schedule_recovery(isolated, monkeypatch):
+    from datetime import datetime
+    from threading import Event
+    from app.services import plans
+
+    execute = Mock()
+    monkeypatch.setattr(plans, "execute", execute)
+    plans.create(
+        1, dict(target="one", aid="570", title="Dota", window=plans.window("7 22:00-03:00"))
+    )
+    notify = Mock()
+
+    def tick(day, hour):
+        now = datetime(2026, 1, day, hour).timestamp()
+        monkeypatch.setattr(plans.time, "time", lambda: now)
+        plans.tick({"one": {"IsConnectedAndLoggedOn": True}}, notify, Event())
+
+    tick(4, 21)
+    execute.assert_not_called()
+    tick(4, 22)
+    isolated.initialize()
+    tick(5, 2)
+    execute.assert_called_once_with("play one 570")
+    tick(5, 3)
+    tick(5, 22)
+    assert execute.call_count == 2
+    execute.assert_called_with("play one 0")
+    assert plans.all_plans()[0]["state"] == "waiting"
+    for invalid in ("0 12:00-15:00", "7 09:00-09:00", "1 25:00-01:30"):
+        with pytest.raises(ValueError):
+            plans.window(invalid)
+
+
+def test_goal_disconnect_and_retry(isolated, monkeypatch):
+    from threading import Event
+    from app.services import plans, sessions
+    from app.services.asf_api import IPCError
+
+    execute = Mock()
+    monkeypatch.setattr(plans, "execute", execute)
+    goal = dict(target="one", aid="570", title="Dota", initial=9.95, goal=10)
+    plans.create(1, goal)
+    with pytest.raises(IPCError):
+        plans.create(1, goal)
+    with pytest.raises(IPCError):
+        plans.check_free("ASF")
+    info = {"one": {"IsConnectedAndLoggedOn": True}}
+
+    def tick(ts):
+        monkeypatch.setattr(plans.time, "time", lambda: ts)
+        plans.tick(info, Mock(), Event())
+
+    tick(100)
+    assert list(sessions.games(info, plans.active_games())) == [("one", "570")]
+    tick(160)
+    plans.disconnect()
+    tick(800)
+    tick(860)
+    assert plans.all_plans()[0]["elapsed"] == 120
+    execute.side_effect = IPCError("offline")
+    tick(921)
+    assert plans.all_plans()[0]["state"] == "stopping"
+    execute.side_effect = None
+    tick(981)
+    assert not plans.all_plans()
+    execute.assert_called_with("play one 0")
+    isolated.schedule(1, dict(bot="ASF", title="ABC", app_id="42", end_ts=9999))
+    with pytest.raises(IPCError):
+        plans.create(1, goal)
+
+
+def test_rejected_plan_does_not_stop_existing_games(isolated, monkeypatch):
+    from threading import Event
+    from app.services import plans
+    from app.services.asf_api import Rejected
+
+    execute = Mock(side_effect=Rejected("rejected"))
+    monkeypatch.setattr(plans, "execute", execute)
+    plans.create(1, dict(target="solo", aid="570", title="Dota", initial=0, goal=1))
+    notify = Mock()
+    for _ in range(2):
+        plans.tick({"solo": {"IsConnectedAndLoggedOn": True}}, notify, Event())
+    (row,) = plans.all_plans()
+    assert row["state"] == "declined"
+    plans.cancel(row["id"])
+    execute.assert_called_once_with("play solo 570")
+    notify.assert_called_once()

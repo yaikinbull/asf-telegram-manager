@@ -4,6 +4,7 @@ import logging
 import time
 
 from app.database import db
+from app.services import plans
 from app.services.fleet import flags
 
 DAY = 86400
@@ -11,9 +12,12 @@ MAX_GAP = 300
 PAGE = 5
 
 
-def games(accounts):
+def games(accounts, active=None):
     for name, info in accounts.items():
         online, farming, paused = flags(info)
+        if online and active and name in active and not info.get("PlayingBlocked"):
+            yield name, active[name][0]
+            continue
         if not online or paused or info.get("PlayingBlocked"):
             continue
         if farming:
@@ -29,7 +33,7 @@ def games(accounts):
 
 def observe(accounts):
     try:
-        record(set(games(accounts)), time.time())
+        record(set(games(accounts, plans.active_games())), time.time())
     except Exception as exc:
         logging.getLogger("asf_manager").warning("Session snapshot failed (%s)", type(exc).__name__)
 

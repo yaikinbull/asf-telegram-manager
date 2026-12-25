@@ -1,4 +1,4 @@
-from app.handlers import bots, games
+from app.handlers import bots, games, planner
 from app.handlers.common import render
 from app.handlers.fleet import search_result
 from app.handlers.state import USER_WIZARD
@@ -14,6 +14,8 @@ def process_wizard(bot, message):
     state = USER_WIZARD[chat_id]
     mode = state.get("mode", "add_bot")
 
+    if mode == "planner":
+        return planner.process(bot, chat_id, text, state)
     if mode == "bot_search":
         return search_result(bot, chat_id, text, state)
     if mode in ("game_goal", "game_search"):

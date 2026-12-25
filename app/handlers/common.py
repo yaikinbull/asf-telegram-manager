@@ -63,7 +63,7 @@ def _save_panel(uid, mid, header):
 def _photo(path):
     if isinstance(path, bytes):
         stream = BytesIO(path)
-        stream.name = "cover.jpg"
+        stream.name = getattr(path,"name","cover.jpg")
         return stream
     return path.open("rb")
 

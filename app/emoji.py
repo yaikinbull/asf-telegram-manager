@@ -52,13 +52,14 @@ def _style(button):
     if (
         getattr(button, "danger", False)
         or action in {"ask_restart", "ask_reboot", "game_stop", "clear", "pwr_stop_ASF"}
-        or action.startswith("account:stop:")
+        or action.startswith(("account:stop:", "planstop:", "favdel:"))
     ):
         return "danger"
     if action.startswith("confirm_") and action != "confirm_cancel":
         return "success"
     if action in {
         "setup:done",
+        "favadd",
         "pwr_start_ASF",
         "resume_all",
         "add",
