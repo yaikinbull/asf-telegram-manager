@@ -11,6 +11,7 @@ from app.database import db
 from app.handlers.access import admin_only
 from app.handlers.callbacks import handle_callbacks
 from app.handlers.start import handle_message
+from app.services import inventory
 from app.services.logging_setup import setup_logging
 from app.services.monitor import monitor_asf, notify
 from app.services.releases import maintain
@@ -75,6 +76,8 @@ def main():
         bot.stop_bot()
         worker.join()
         cleaner.join()
+
+        inventory.shutdown()
         signal.signal(signal.SIGTERM, previous)
         log.info("Bot stopped")
 

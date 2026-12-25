@@ -1,5 +1,6 @@
 """Private favorites and fleet-wide game plans."""
 
+import json
 import math
 import re
 import time
@@ -64,7 +65,9 @@ def description(row):
 
         return days + " · " + clock(row["start_min"]) + "–" + clock(row["end_min"])
     current = row["initial"] + row["elapsed"] / 3600
-    return f"≈ {current:.2f} / {row['goal']:g} ч"
+    queue = json.loads(row["queue"])
+    suffix = f" · далее игр {len(queue)}" if queue else ""
+    return f"≈ {current:.2f} / {row['goal']:g} ч" + suffix
 
 
 def overview(bot, uid, page=0):
@@ -119,6 +122,7 @@ def route(bot, call):
             uid,
             "Удалить из избранного " + escaped(item["title"], 90) + "?",
             delete,
+            audit="Удаление из избранного",
             danger=True,
         )
     bot.answer_callback_query(call.id)
@@ -138,6 +142,7 @@ def route(bot, call):
             uid,
             f"Отменить план для {escaped(row['bot_name'], 80)} · {escaped(row['title'], 90)}? Активная игра будет остановлена.",
             cancel,
+            audit="Отмена плана",
             danger=True,
         )
     if op == "library":
@@ -199,7 +204,12 @@ def process(bot, uid, text, state):
                 library(bot, uid, target)
 
             return ask(
-                bot, uid, f"⭐ Добавить {label} ({aid}) в избранное?", save, cover=cover(aid)
+                bot,
+                uid,
+                f"⭐ Добавить {label} ({aid}) в избранное?",
+                save,
+                audit="Добавление в избранное",
+                cover=cover(aid),
             )
         if state["kind"] == "week":
             state["step"] = "window"
@@ -262,5 +272,6 @@ def process(bot, uid, text, state):
         + summary
         + "\n\nРазрешить автоматический запуск и остановку игры через ASF? Настройки Idle сохранятся.",
         create,
+        audit="Добавление плана",
         cover=cover(state["aid"]),
     )

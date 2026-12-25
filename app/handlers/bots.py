@@ -2,6 +2,7 @@ import html
 import os
 
 from app.config import ASF_CONFIG_DIR
+from app.database import db
 from app.formatting import b, c, escaped
 from app.handlers import fleet
 from app.handlers.common import render, safe_edit
@@ -28,6 +29,8 @@ def power(bot, call):
     chat_id = call.message.chat.id
     data = call.data
     _, act, target_b = data.split("_", 2)
+    if act in ("start", "stop", "pause", "resume"):
+        db.audit(chat_id, f"Запрос {act} · {target_b[:64]}")
     if target_b != "ASF":
         try:
             execute(f"{act} {target_b}")
@@ -57,6 +60,7 @@ def stealth(bot, call):
     target_b, mode = data[3:].rsplit("_", 1)
     label = "Невидимка" if mode == "Invisible" else "В сети"
     bot.answer_callback_query(call.id, f"{target_b}: {label}"[:190])
+    db.audit(chat_id, f"Запрос видимости · {target_b[:64]} · {label}")
     res = send_asf_command(f"status {target_b} {mode}")
     safe_edit(
         bot,
@@ -80,6 +84,7 @@ def refresh_codes(bot, call):
 def confirm_trades(bot, call):
     chat_id, msg_id = call.message.chat.id, call.message.message_id
     bot.answer_callback_query(call.id, "Подтверждаю...")
+    db.audit(chat_id, "Запрос подтверждения обменов")
     res = send_asf_command("2faok ASF")
     safe_edit(
         bot,
@@ -151,6 +156,7 @@ def process_account(bot, message, chat_id, text, state):
             cfg["SteamUserPermissions"] = {master_id: 3}
         with changes:
             write_json(os.path.join(ASF_CONFIG_DIR, f"{bname}.json"), cfg, create=True)
+        db.audit(chat_id, "Создан аккаунт · " + bname[:64])
         USER_WIZARD.pop(chat_id, None)
         render(
             bot,

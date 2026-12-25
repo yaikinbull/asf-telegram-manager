@@ -1,5 +1,6 @@
 """One persistent game plan per named ASF account. No writes to Idle configs."""
 
+import json
 import logging
 import re
 import time
@@ -145,6 +146,16 @@ def _tick(row, info, now):
         if schedule:
             _save(row, "waiting", 0, None)
             return "⏹ Интервал завершён · " + title
+        queue = json.loads(row["queue"])
+        if queue:
+            aid, minutes = queue.pop(0)
+            with db.connection() as conn:
+                conn.execute(
+                    """UPDATE game_plans SET app_id=?,title=?,goal=?,elapsed=0,
+                    observed=NULL,state='waiting',queue=? WHERE id=?""",
+                    (aid, "AppID " + aid, minutes / 60, json.dumps(queue), row["id"]),
+                )
+            return f"⏭ Завершено · {title}. Далее AppID {aid} · {minutes} мин."
         _remove(row)
         return f"🏁 Достигнута расчётная цель {row['goal']:g} ч · " + title
     if not ready:
@@ -196,3 +207,30 @@ def tick(accounts, notify, stop):
                 )
         if message:
             notify(uid, message)
+
+
+def sequence(uid, names, steps):
+    if (
+        not names
+        or not 1 <= len(steps) <= 12
+        or any(
+            not re.fullmatch("[1-9][0-9]{0,9}", aid)
+            or int(aid) > 4294967295
+            or not 1 <= minutes <= 1440
+            for aid, minutes in steps
+        )
+    ):
+        raise ValueError
+    with changes:
+        busy = {r["bot_name"] for r in all_plans()} | {g["bot"] for g in db.pending()}
+        if "ASF" in busy or busy.intersection(names) or not all(map(valid_name, names)):
+            raise IPCError(
+                "Проверьте имена и завершите активные планы или таймеры выбранных аккаунтов."
+            )
+        aid, minutes = steps[0]
+        with db.connection() as conn:
+            conn.executemany(
+                """INSERT INTO game_plans
+                (chat_id,bot_name,app_id,title,initial,goal,queue) VALUES(?,?,?,?,0,?,?)""",
+                [(uid, n, aid, "AppID " + aid, minutes / 60, json.dumps(steps[1:])) for n in names],
+            )

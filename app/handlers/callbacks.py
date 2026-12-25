@@ -43,6 +43,10 @@ def handle_callbacks(bot, call):
         call.message = copy(call.message)
         call.message.message_id = mid
     USER_WIZARD.pop(uid, None)
+    if data.startswith("tools:"):
+        from app.handlers import tools
+
+        return tools.route(bot, call)
     if re.fullmatch(
         r"favadd|presets|plan:(goal|week)|(?:library|plans|planstop|favplay|favdel):[0-9]{1,18}",
         data,
@@ -74,6 +78,20 @@ def handle_callbacks(bot, call):
         return handle_message(bot, SimpleNamespace(chat=call.message.chat, text=commands[data]))
     if data.startswith("fx:"):
         effect = data[3:]
+        if effect in ("snow", "sparks"):
+            bot.answer_callback_query(call.id)
+            return render(
+                bot,
+                uid,
+                f"⚠️ <b>Включить эффект «{MODES[effect]}»?</b>\n\n"
+                "Анимации пока нестабильны. Меню может открываться медленнее, "
+                "а кнопки — реагировать с задержкой.\n\n"
+                "Если панель зависнет, отправьте /safe для отключения эффектов.",
+                keyboard([("Включить", "fx:enable:" + effect), ("Отмена", "display")]),
+                banner="display",
+            )
+        if effect in ("enable:snow", "enable:sparks"):
+            effect = effect.split(":")[1]
         if effect not in MODES and effect not in ("light", "dense"):
             return bot.answer_callback_query(call.id, STALE)
         with db.connection() as conn:
@@ -83,6 +101,7 @@ def handle_callbacks(bot, call):
                 conn.execute(
                     "UPDATE settings SET fx_dense=? WHERE chat_id=?", (int(effect == "dense"), uid)
                 )
+        db.audit(uid, "Эффект баннера · " + effect)
         data = "display"
     display_actions = {
         "toggle_display": "compact",
@@ -92,6 +111,7 @@ def handle_callbacks(bot, call):
         display_actions.update({f"emoji:{name}": name for name in ("motion", "lime", "standard")})
     if data in display_actions:
         db.change_setting(uid, display_actions[data])
+        db.audit(uid, "Изменено оформление · " + display_actions[data])
         data = "display"
     if data in (
         "settings",

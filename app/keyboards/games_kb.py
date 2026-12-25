@@ -8,7 +8,7 @@ def games_inline_keyboard(back="home"):
         [("🔍 Поиск игры", "search_game"), ("⭐ Избранное", "favorites")],
         [("⏱ Таймер", "set_game_goal"), ("🛑 Стоп", "game_stop")],
         [("🎯 Цель в часах", "plan:goal"), ("🕒 Расписание", "plan:week")],
-        [("📖 Мои планы", "plans:0")],
+        [("📖 Мои планы", "plans:0"), ("Сценарий", "tools:sequence")],
         back=back,
     )
 

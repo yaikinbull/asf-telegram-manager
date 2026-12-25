@@ -1,6 +1,7 @@
 from secrets import token_hex
 from time import monotonic
 
+from app.database import db
 from app.handlers.common import current, render, safe_edit
 from app.keyboards.system_kb import confirm_keyboard
 from app.services.storage import changes
@@ -14,7 +15,7 @@ def invalidate(uid):
     _pending.pop(uid, None)
 
 
-def ask(bot, uid, prompt, action, *, cover=None, danger=False):
+def ask(bot, uid, prompt, action, *, cover=None, danger=False, audit=None):
     token = token_hex(12)
     sent = render(
         bot,
@@ -24,7 +25,7 @@ def ask(bot, uid, prompt, action, *, cover=None, danger=False):
         banner="confirm",
         cover=cover,
     )
-    _pending[uid] = (sent.message_id, token, monotonic() + 300, action)
+    _pending[uid] = (sent.message_id, token, monotonic() + 300, action, audit)
 
 
 def resolve(bot, call):
@@ -51,4 +52,6 @@ def resolve(bot, call):
     )
     if not cancel:
         with changes:
+            if item[4]:
+                db.audit(uid, "Подтверждено · " + item[4])
             item[3]()

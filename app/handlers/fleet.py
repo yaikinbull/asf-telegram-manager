@@ -165,6 +165,7 @@ def route(bot, call):
             "summary_interval",
         ):
             db.change_setting(uid, parts[1])
+            db.audit(uid, "Уведомления · " + parts[1])
         safe_edit(
             bot,
             uid,

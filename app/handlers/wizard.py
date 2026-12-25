@@ -14,6 +14,10 @@ def process_wizard(bot, message):
     state = USER_WIZARD[chat_id]
     mode = state.get("mode", "add_bot")
 
+    if mode == "tools":
+        from app.handlers import tools
+
+        return tools.process(bot, chat_id, text, state)
     if mode == "planner":
         return planner.process(bot, chat_id, text, state)
     if mode == "bot_search":

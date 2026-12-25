@@ -44,5 +44,6 @@ def settings_keyboard():
     return keyboard(
         [("🔔 Уведомления", "notifications"), ("📦 Бэкапы", "backups")],
         [("🎨 Отображение", "display"), ("ℹ️ О боте", "about")],
+        [("Журнал", "tools:log"), ("Восстановление", "tools:recover")],
         [("🎛 Быстрый старт", "setup:open"), ("📖 Помощь", "help")],
     )

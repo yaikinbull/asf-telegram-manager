@@ -55,6 +55,7 @@ def fleet_keyboard(mode, names, page, total, options, labels=None):
     kb.row(button("🔍 Поиск", "search:" + mode), button("🎛 Фильтр", f"filters:{mode}:{page}"))
     if mode == "status":
         kb.row(button("➕ Добавить", "add"), button("👥 Все боты", "view_sys"))
+        kb.row(button("Группы", "tools:groups"), button("Инвентарь", "tools:market"))
         return footer(kb)
     return footer(kb, "games" if mode == "target" else "view_sys")
 

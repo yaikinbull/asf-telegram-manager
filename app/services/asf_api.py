@@ -9,6 +9,10 @@ class IPCError(Exception):
     """Only fixed, user-facing descriptions belong here."""
 
 
+class Unreachable(IPCError):
+    """Transport failure, distinct from authentication or HTTP errors."""
+
+
 class Rejected(IPCError):
     """ASF explicitly declined an operation."""
 
@@ -28,9 +32,9 @@ def _request(method, url, timeout, **kwargs):
             raise IPCError(f"Ошибка ASF IPC (HTTP {response.status_code}).")
         data = response.json()
     except requests.Timeout:
-        raise IPCError("Истекло время ожидания ASF IPC.") from None
+        raise Unreachable("Истекло время ожидания ASF IPC.") from None
     except requests.ConnectionError:
-        raise IPCError("ASF недоступен. Возможно, он выключен или перезапускается.") from None
+        raise Unreachable("ASF недоступен. Возможно, он выключен или перезапускается.") from None
     except ValueError:
         raise IPCError("ASF вернул некорректный JSON.") from None
     except requests.RequestException:

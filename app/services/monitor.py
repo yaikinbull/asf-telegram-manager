@@ -8,9 +8,9 @@ from app.database import db
 from app.emoji import deliver
 from app.formatting import b, c, escaped, it
 from app.keyboards.main_kb import dashboard_inline_keyboard
-from app.services import plans, releases, sessions
+from app.services import plans, recovery, releases, sessions
 from app.services.accounts import update_idle_config
-from app.services.asf_api import IPCError, Rejected, execute, fetch_bots
+from app.services.asf_api import IPCError, Rejected, Unreachable, execute, fetch_bots
 from app.services.fleet import select, status
 from app.services.storage import changes
 
@@ -177,6 +177,7 @@ def monitor_asf(bot, stop):
     states = {}
     offline = None
     retry = 15
+    failures = 0
     next_check = 0
     while not stop.is_set():
         delay = 60
@@ -192,11 +193,13 @@ def monitor_asf(bot, stop):
             due = any(g["end_ts"] <= time.time() for g in db.pending())
             if offline or reports or due or plans.all_plans() or time.monotonic() >= next_check:
                 result = fetch_bots()
+                failures = 0
                 next_check = time.monotonic() + 180
                 if due:
                     expire_goals(bot, stop)
                 if offline:
                     message = "✅ " + b("Связь с ASF восстановлена!")
+                    recovery.restored()
                     db.set_offline(False, message)
                     offline = False
                     log.info("ASF IPC restored")
@@ -221,6 +224,15 @@ def monitor_asf(bot, stop):
                 plans.disconnect()
             except Exception:
                 log.error("Cannot suspend game plans")
+            failures = failures + 1 if isinstance(exc, Unreachable) else 0
+            if failures >= 4:
+                try:
+                    message = recovery.attempt()
+                    if message:
+                        db.audit(0, message)
+                        notify(bot, OWNER_ID, message)
+                except Exception:
+                    log.error("ASF recovery check failed")
             delay = retry
             retry = min(600, retry * 2)
             if not offline:

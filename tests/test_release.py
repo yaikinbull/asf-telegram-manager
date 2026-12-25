@@ -581,3 +581,182 @@ def test_reuse_animation(isolated, monkeypatch):
     render(bot, 1, "E", cover=b"1")
     assert encode.call_count == 3
     assert not bot.send_photo.called
+
+
+@pytest.mark.parametrize("effect", ["snow", "sparks"])
+def test_animation_warning(isolated, monkeypatch, effect):
+    from app.handlers import callbacks
+
+    bot = Mock()
+    call = Mock(data="fx:" + effect)
+    call.from_user.id = 1
+    call.message.message_id = 42
+    panel = Mock()
+    monkeypatch.setattr(callbacks, "render", panel)
+
+    def mode():
+        with isolated.connection() as conn:
+            return conn.execute("SELECT banner_fx FROM settings WHERE chat_id=1").fetchone()[0]
+
+    callbacks.handle_callbacks(bot, call)
+    args = panel.call_args.args
+    assert "нестабильны" in args[2] and "/safe" in args[2]
+    enable, cancel = args[3].keyboard[0]
+    assert mode() == "off"
+    call.data = cancel.callback_data
+    callbacks.handle_callbacks(bot, call)
+    assert mode() == "off"
+    call.data = "fx:" + effect
+    callbacks.handle_callbacks(bot, call)
+    call.data = enable.callback_data
+    callbacks.handle_callbacks(bot, call)
+    assert mode() == effect
+    call.data = "fx:off"
+    callbacks.handle_callbacks(bot, call)
+    assert mode() == "off"
+
+
+def test_scenario_recovery_and_conflicts(isolated, monkeypatch):
+    from threading import Event
+    from app.services import plans
+    from app.services.asf_api import IPCError
+
+    execute = Mock()
+    monkeypatch.setattr(plans, "execute", execute)
+    steps = [("570", 1), ("730", 2)]
+    plans.sequence(1, ["one"], steps)
+    with pytest.raises(IPCError):
+        plans.sequence(1, ["two", "one"], steps)
+    for name in ("ASF", "one,two", "a b"):
+        with pytest.raises(IPCError):
+            plans.sequence(1, [name], steps)
+    isolated.initialize()
+    assert len(plans.all_plans()) == 1
+    for ts in (100, 160, 220, 280, 340):
+        monkeypatch.setattr(plans.time, "time", lambda: ts)
+        plans.tick({"one": {"IsConnectedAndLoggedOn": True}}, Mock(), Event())
+    assert [c.args[0] for c in execute.call_args_list] == [
+        "play one 570",
+        "play one 0",
+        "play one 730",
+        "play one 0",
+    ]
+    assert plans.all_plans() == []
+
+
+def test_recovery_guards(isolated, monkeypatch):
+    from app.services import recovery
+
+    run = Mock(return_value=Mock(stdout="active", returncode=0))
+    monkeypatch.setattr(recovery.subprocess, "run", run)
+    monkeypatch.setattr(recovery.config, "ASF_IPC_URL", "http://127.0.0.1:1242")
+    assert recovery.attempt() is None
+    run.assert_not_called()
+    recovery.toggle(True)
+    run.return_value.stdout = "inactive"
+    assert recovery.attempt() is None
+    run.return_value.stdout = "failed"
+    assert "systemd" in recovery.attempt()
+    isolated.initialize()
+    assert recovery.attempt() is None
+    recovery.restored()
+    assert recovery.attempt() is None
+    assert len([c for c in run.call_args_list if "restart" in c.args[0]]) == 1
+    monkeypatch.setattr(recovery.config, "ASF_IPC_URL", "https://example.org")
+    with pytest.raises(ValueError):
+        recovery.toggle(True)
+
+
+def test_inventory_valuation(isolated, monkeypatch):
+    from app.services import inventory
+
+    monkeypatch.setattr(inventory, "_prices", {})
+    data = {
+        "assets": [{"classid": "a", "amount": "2"}, {"classid": "b"}],
+        "descriptions": [{"classid": "a", "marketable": 1, "market_hash_name": "Test"}],
+    }
+    request = Mock(side_effect=[data, {"lowest_price": "$1.23"}, data, {}])
+    monkeypatch.setattr(inventory, "_get", request)
+    for _ in range(2):
+        line, cents = inventory.estimate("76500000000000000", "730")
+        assert cents == 246 and "без цены 1" in line
+    assert "недоступен" in inventory.estimate("76500000000000000", "730")[0]
+    assert request.call_count == 4
+
+
+def test_groups_private_and_audited(isolated, monkeypatch):
+    from app.handlers import tools
+    from app.services.asf_api import IPCError
+
+    panel = Mock()
+    monkeypatch.setattr(tools, "render", panel)
+    monkeypatch.setattr(tools, "fetch_bots", lambda: {"one": {}, "two": {}})
+    bot = Mock()
+    tools.process(bot, 1, "Team: one,two,one", {"kind": "new"})
+    with isolated.connection() as conn:
+        assert conn.execute("SELECT members FROM account_groups").fetchone()[0] == '["one", "two"]'
+        assert conn.execute("SELECT uid FROM admin_log").fetchone()[0] == 1
+    with pytest.raises(IPCError):
+        tools.process(bot, 1, "Team2: one,ASF", {"kind": "new"})
+    call = Mock(data="tools:group:1")
+    call.from_user.id = 2
+    tools.route(bot, call)
+    assert panel.call_args.args[2] == tools.STALE
+    call.from_user.id = 1
+    tools.route(bot, call)
+    assert "Team" in panel.call_args.args[2]
+
+
+def test_admin_history_does_not_store_command(isolated, monkeypatch):
+    from app.handlers import confirmation, start
+
+    monkeypatch.setattr(confirmation, "render", Mock(return_value=Mock(message_id=7)))
+    monkeypatch.setattr(confirmation, "safe_edit", Mock())
+    monkeypatch.setattr(confirmation, "current", lambda uid: 7)
+    monkeypatch.setattr(start, "render", Mock())
+    monkeypatch.setattr(start, "send_asf_command", Mock(return_value="OK"))
+    msg = Mock(text="!secret sensitive_argument")
+    msg.chat.id = 1
+    start.handle_message(Mock(), msg)
+    call = Mock(data="confirm_" + confirmation._pending[1][1])
+    call.from_user.id = 1
+    call.message.message_id = 7
+    confirmation.resolve(Mock(), call)
+    with isolated.connection() as conn:
+        assert (
+            conn.execute("SELECT action FROM admin_log").fetchone()[0]
+            == "Подтверждено · Команда ASF"
+        )
+
+
+def test_inventory_worker_cancel(isolated, monkeypatch):
+    from app.services import inventory
+    from threading import Event
+
+    stop = Event()
+    monkeypatch.setattr(inventory, "_stop", stop)
+    monkeypatch.setattr(inventory, "_reports", {})
+    monkeypatch.setattr(inventory, "_worker", None)
+    monkeypatch.setattr(inventory, "_next", inventory.time.monotonic() + 60)
+    assert inventory.start(1, "730", {"one": {"SteamID": "76500000000000000"}})
+    inventory.cancel(2)
+    assert not stop.is_set()
+    assert not inventory.start(2, "570", {})
+    inventory.cancel(1)
+    inventory._worker.join(2)
+    assert inventory.report(1)[1] == "Остановлено"
+
+
+@pytest.mark.parametrize("network", [True, False])
+def test_monitor_recovery_threshold(isolated, monkeypatch, network):
+    from app.services import monitor
+
+    error = monitor.Unreachable if network else monitor.IPCError
+    monkeypatch.setattr(monitor, "fetch_bots", Mock(side_effect=error("offline")))
+    monkeypatch.setattr(monitor, "notify", Mock())
+    attempt = Mock(return_value=None)
+    monkeypatch.setattr(monitor.recovery, "attempt", attempt)
+    stop = Mock()
+    stop.is_set.side_effect = [False] * 4 + [True]
+    monitor.monitor_asf(Mock(), stop)
+    assert attempt.call_count == int(network)

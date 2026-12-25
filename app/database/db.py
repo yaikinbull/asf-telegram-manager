@@ -68,9 +68,18 @@ def initialize():
           chat_id INTEGER NOT NULL,mid INTEGER NOT NULL,due INTEGER NOT NULL,PRIMARY KEY(chat_id,mid)
         );
         CREATE INDEX IF NOT EXISTS notice_due ON notice_queue(due);
+        CREATE TABLE IF NOT EXISTS account_groups (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL, label TEXT NOT NULL,
+          members TEXT NOT NULL, UNIQUE(uid,label)
+        );
+        CREATE TABLE IF NOT EXISTS admin_log (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL NOT NULL, uid INTEGER NOT NULL, action TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
         conn.execute("BEGIN IMMEDIATE")
+        if "queue" not in {r["name"] for r in conn.execute("PRAGMA table_info(game_plans)")}:
+            conn.execute("ALTER TABLE game_plans ADD COLUMN queue TEXT NOT NULL DEFAULT '[]'")
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(settings)")}
         if "banner_fx" not in columns:
             conn.execute("ALTER TABLE settings ADD COLUMN banner_fx TEXT NOT NULL DEFAULT 'off'")
@@ -244,3 +253,11 @@ def change_setting(uid, option):
                 WHERE chat_id=?""",
                 (time.time(), time.time(), uid),
             )
+
+
+def audit(uid, action):
+    with connection() as conn:
+        conn.execute(
+            "INSERT INTO admin_log(created,uid,action) VALUES(?,?,?)", (time.time(), uid, action)
+        )
+        conn.execute("DELETE FROM admin_log WHERE id <= last_insert_rowid()-1000")

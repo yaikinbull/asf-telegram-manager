@@ -105,6 +105,7 @@ def play_game(bot, call, favorite=None):
             chat_id,
             f"Изменить Idle для {html.escape(t_bot)} — {html.escape(title)}?",
             apply_game,
+            audit="Управление игрой",
             cover=cover(app_id),
             danger=key == "stop",
         )
@@ -195,6 +196,7 @@ def process_game(bot, chat_id, text, state, mode):
                 chat_id,
                 f"Изменить Idle для {html.escape(t_bot)}, запустить {html.escape(title)} и убрать через {hrs:g} ч.?",
                 apply_game,
+                audit="Управление игрой",
                 cover=cover(aid),
             )
             return
@@ -244,6 +246,7 @@ def process_game(bot, chat_id, text, state, mode):
             chat_id,
             f"Заменить Idle для {escaped(t_bot, 200)}?\n" + "\n".join(found_names),
             apply_game,
+            audit="Управление игрой",
             cover=cover(ids_csv),
         )
         return

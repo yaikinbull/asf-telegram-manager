@@ -80,6 +80,7 @@ def handle_message(bot, message):
                 banner="stats",
             )
         if command == "/backup":
+            db.audit(chat_id, "Запрошен бэкап")
             return send_config_backup(bot, chat_id)
         if command == "/clear_timers":
 
@@ -87,13 +88,21 @@ def handle_message(bot, message):
                 db.clear()
                 render(bot, chat_id, "✅ Таймеры удалены.", banner="timers")
 
-            return ask(bot, chat_id, "Удалить все таймеры игр?", clear, danger=True)
+            return ask(
+                bot,
+                chat_id,
+                "Удалить все таймеры игр?",
+                clear,
+                audit="Удаление таймеров",
+                danger=True,
+            )
         if command == "/reset_timer":
             return ask(
                 bot,
                 chat_id,
                 "Сбросить общий счётчик времени?",
                 lambda: reset_timer(bot, chat_id),
+                audit="Сброс счётчика",
                 danger=True,
             )
         text = "📊 Панель управления"
@@ -120,12 +129,15 @@ def handle_message(bot, message):
         bot.send_chat_action(message.chat.id, "typing")
         fleet.codes(bot, chat_id)
     elif text == "📦 Бэкап конфигов":
+        db.audit(chat_id, "Запрошен бэкап")
         send_config_backup(bot, message.chat.id)
     else:
         bot.send_chat_action(message.chat.id, "typing")
         cmd = QUICK_COMMANDS.get(text, text.lstrip("!/"))
 
         def forward():
+            if text in QUICK_COMMANDS:
+                db.audit(chat_id, "Запрос · " + text)
             reply = send_asf_command(cmd)
             render(
                 bot,
@@ -148,4 +160,5 @@ def handle_message(bot, message):
                 chat_id,
                 "Выполнить команду ASF? Она может изменить конфигурацию.",
                 forward,
+                audit="Команда ASF",
             )
