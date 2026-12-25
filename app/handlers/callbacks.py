@@ -2,6 +2,7 @@ import re
 from copy import copy
 from types import SimpleNamespace
 
+from app import config
 from app.database import db
 from app.formatting import escaped
 from app.handlers import bots, dashboard, fleet, games, system
@@ -64,12 +65,20 @@ def handle_callbacks(bot, call):
     if data in commands:
         bot.answer_callback_query(call.id)
         return handle_message(bot, SimpleNamespace(chat=call.message.chat, text=commands[data]))
+    display_actions = {
+        "toggle_display": "compact",
+        "toggle_colors": "button_colors",
+    }
+    if config.PULSE_EMOJI:
+        display_actions.update({f"emoji:{name}": name for name in ("motion", "lime", "standard")})
+    if data in display_actions:
+        db.change_setting(uid, display_actions[data])
+        data = "display"
     if data in (
         "settings",
         "backups",
         "about",
         "display",
-        "toggle_display",
         "games",
         "selected_games",
         "favorites",
@@ -93,26 +102,30 @@ def handle_callbacks(bot, call):
                 keyboard(back="settings"),
                 banner="about",
             )
-        if data in ("display", "toggle_display"):
-            if data == "toggle_display":
-                db.change_setting(uid, "compact")
-            compact = db.settings()[uid]["compact"]
-            return render(
-                bot,
-                uid,
-                "🎨 <b>Отображение</b>\nСейчас: "
-                + ("компактный вид" if compact else "подробный вид"),
-                keyboard(
-                    [
-                        (
-                            "Подробный вид" if compact else "Компактный вид",
-                            "toggle_display",
-                        )
-                    ],
-                    back="settings",
-                ),
-                banner="display",
+        if data == "display":
+            options = db.settings()[uid]
+            compact = options["compact"]
+            colors = options["button_colors"]
+            rows = [
+                [("Подробный вид" if compact else "Компактный вид", "toggle_display")],
+                [("Цвет кнопок · " + ("вкл" if colors else "выкл"), "toggle_colors")],
+            ]
+            description = "🎨 <b>Отображение</b>\nСейчас: " + (
+                "компактный вид" if compact else "подробный вид"
             )
+            if config.PULSE_EMOJI:
+                description += "\n\nЭмодзи · анимация, статика или обычные"
+                rows.append(
+                    [
+                        (("✓ " if options["emoji_set"] == key else "") + label, "emoji:" + key)
+                        for key, label in [
+                            ("motion", "Motion"),
+                            ("lime", "Lime"),
+                            ("standard", "Обычные"),
+                        ]
+                    ]
+                )
+            return render(bot, uid, description, keyboard(*rows, back="settings"), banner="display")
         if data == "games":
             TARGET_BOT[uid, mid] = "ASF"
         target = TARGET_BOT.get((uid, mid))

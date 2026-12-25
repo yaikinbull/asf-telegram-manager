@@ -104,6 +104,7 @@ def play_game(bot, call):
             f"Изменить Idle для {html.escape(t_bot)} — {html.escape(title)}?",
             apply_game,
             cover=cover(app_id),
+            danger=key == "stop",
         )
         return
 

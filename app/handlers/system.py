@@ -53,7 +53,7 @@ def ask_restart(bot, call):
             banner="server",
         )
 
-    ask(bot, uid, "⚠️ " + b("Точно перезапустить ASF?"), restart)
+    ask(bot, uid, "⚠️ " + b("Точно перезапустить ASF?"), restart, danger=True)
 
 
 def ask_reboot(bot, call):
@@ -64,7 +64,7 @@ def ask_reboot(bot, call):
         render(bot, uid, "🖥 " + b("Дедик перезагружается..."), banner="server")
         reboot_server()
 
-    ask(bot, uid, "🚨 " + b("Перезагрузить дедик (VPS)?"), reboot)
+    ask(bot, uid, "🚨 " + b("Перезагрузить дедик (VPS)?"), reboot, danger=True)
 
 
 def reset_timer(bot, uid):

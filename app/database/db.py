@@ -52,6 +52,10 @@ def initialize():
         """)
         conn.execute("BEGIN IMMEDIATE")
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(settings)")}
+        if "button_colors" not in columns:
+            conn.execute("ALTER TABLE settings ADD COLUMN button_colors INTEGER NOT NULL DEFAULT 1")
+        if "emoji_set" not in columns:
+            conn.execute("ALTER TABLE settings ADD COLUMN emoji_set TEXT NOT NULL DEFAULT 'motion'")
         if "notify_ipc" not in columns:
             conn.execute("ALTER TABLE settings ADD COLUMN notify_ipc INTEGER NOT NULL DEFAULT 0")
             conn.execute("UPDATE settings SET notify_ipc=1 WHERE chat_id=?", (OWNER_ID,))
@@ -157,6 +161,14 @@ def settings():
         }
 
 
+def appearance(uid):
+    with connection() as conn:
+        row = conn.execute(
+            "SELECT button_colors, emoji_set FROM settings WHERE chat_id=?", (uid,)
+        ).fetchone()
+        return tuple(row) if row else (1, "motion")
+
+
 def advance_summary(uid):
     with connection() as conn:
         conn.execute(
@@ -183,7 +195,9 @@ def change_setting(uid, option):
     with connection() as conn:
         if option in ("all", "farm", "paused"):
             conn.execute("UPDATE settings SET bot_filter=? WHERE chat_id=?", (option, uid))
-        elif option in ("notify_ipc", "notify_disconnect", "compact"):
+        elif option in ("motion", "lime", "standard"):
+            conn.execute("UPDATE settings SET emoji_set=? WHERE chat_id=?", (option, uid))
+        elif option in ("notify_ipc", "notify_disconnect", "compact", "button_colors"):
             conn.execute(f"UPDATE settings SET {option}=1-{option} WHERE chat_id=?", (uid,))
         elif option == "summary_interval":
             conn.execute(

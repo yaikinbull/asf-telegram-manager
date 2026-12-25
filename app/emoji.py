@@ -9,8 +9,12 @@ from telebot.apihelper import ApiTelegramException
 from telebot.types import InlineKeyboardButton
 
 from app import config
+from app.database import db
 
 _IDS = json.loads((Path(__file__).parent / "assets" / "emoji.json").read_text(encoding="utf-8"))
+_LIME = json.loads(
+    (Path(__file__).parent / "assets" / "emoji_lime.json").read_text(encoding="utf-8")
+)
 _ICONS = {key.rstrip("\ufe0f"): (key, value) for key, value in _IDS.items()}
 for alias, original in {"♻": "🔄", "🛑": "⏹", "🚨": "⚠", "🆕": "➕", "✓": "✅"}.items():
     _ICONS[alias] = _ICONS[original]
@@ -20,9 +24,10 @@ _MARKER = re.compile(r"(^|[├└] |·\s+)([" + re.escape("".join(_ICONS)) + r"]
 _LITERAL = re.compile(r"(<(?:code|pre)>.*?</(?:code|pre)>)", re.S)
 
 
-def decorate(text):
+def decorate(text, ids=_IDS):
     def tag(match):
-        glyph, ident = _ICONS[match[2]]
+        glyph, _ = _ICONS[match[2]]
+        ident = ids[glyph]
         return f'{match[1]}<tg-emoji emoji-id="{ident}">{glyph}</tg-emoji>'
 
     parts = _LITERAL.split(text)
@@ -31,35 +36,78 @@ def decorate(text):
     return "".join(parts)
 
 
-class _IconButton(InlineKeyboardButton):
-    # Older pyTelegramBotAPI releases silently discard icon_custom_emoji_id.
+class _PanelButton(InlineKeyboardButton):
+    # Older pyTelegramBotAPI releases silently discard both presentation fields.
     def to_dict(self):
-        return dict(super().to_dict(), icon_custom_emoji_id=self.icon_custom_emoji_id)
+        data = super().to_dict()
+        if self.icon_custom_emoji_id:
+            data["icon_custom_emoji_id"] = self.icon_custom_emoji_id
+        if self.style:
+            data["style"] = self.style
+        return data
 
 
-def keyboard(markup):
+def _style(button):
+    action = button.callback_data
+    if (
+        getattr(button, "danger", False)
+        or action in {"ask_restart", "ask_reboot", "game_stop", "clear", "pwr_stop_ASF"}
+        or action.startswith("account:stop:")
+    ):
+        return "danger"
+    if action.startswith("confirm_") and action != "confirm_cancel":
+        return "success"
+    if action in {
+        "setup:done",
+        "pwr_start_ASF",
+        "resume_all",
+        "add",
+        "set_game_goal",
+    } or action.startswith(("account:start:", "account:resume:")):
+        return "success"
+    if action.startswith(("notify:", "setup:")) and button.text.startswith("✅ "):
+        return "success"
+    if action.startswith(("filter:", "sessions:", "emoji:")) and button.text.startswith("✓ "):
+        return "primary"
+    if action == "home" and button.text.startswith("🔄"):
+        return "success"
+    if action in {"view_status", "games", "search_game", "toggle_colors"} or action.startswith(
+        "search:"
+    ):
+        return "primary"
+    return None
+
+
+def keyboard(markup, ids=_IDS, colors=True):
     if not markup:
         return None
     result = deepcopy(markup)
     for row in result.keyboard:
         for i, button in enumerate(row):
+            if not button.callback_data:
+                continue
+            style = _style(button) if colors else None
             glyph, _, label = button.text.partition(" ")
             if button.text == "Вперёд ➡️":
                 glyph, label = "➡", "Вперёд"
             icon = _ICONS.get(glyph.rstrip("\ufe0f"))
-            if not icon or not label.strip() or not button.callback_data:
+            ident = ids[icon[0]] if ids and icon and label.strip() else None
+            if not ident and not style:
                 continue
-            item = _IconButton(label, callback_data=button.callback_data)
-            item.icon_custom_emoji_id = icon[1]
+            item = _PanelButton(label if ident else button.text, callback_data=button.callback_data)
+            item.icon_custom_emoji_id = ident
+            item.style = style
             row[i] = item
     return result
 
 
-def deliver(send, text, markup=None):
-    """Retry only explicit Telegram rejections, never ambiguous network failures."""
-    if config.PULSE_EMOJI:
+def deliver(send, text, markup=None, *, uid=None):
+    """Retry explicit presentation rejections only. A timeout may already have sent the message."""
+    colors, mode = db.appearance(uid) if uid is not None else (True, "motion")
+    ids = {"motion": _IDS, "lime": _LIME}.get(mode) if config.PULSE_EMOJI else None
+    if ids or (colors and markup):
         try:
-            return send(decorate(text), keyboard(markup))
+            return send(decorate(text, ids) if ids else text, keyboard(markup, ids, colors))
         except ApiTelegramException as exc:
             detail = exc.description.lower()
             if exc.error_code != 400 or not any(
@@ -70,6 +118,8 @@ def deliver(send, text, markup=None):
                     "parse entities",
                     "entity_bounds_invalid",
                     "button_type_invalid",
+                    "button_style",
+                    "button style",
                     "document_invalid",
                 )
             ):

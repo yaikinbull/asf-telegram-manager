@@ -203,3 +203,41 @@ def test_rejected_cover_keeps_confirmation(isolated):
     assert first.args[1].name == "cover.jpg"
     assert str(retry.args[1].name).endswith("confirm.jpg")
     assert retry.kwargs == first.kwargs
+
+
+def test_colors_without_premium(isolated, monkeypatch):
+    from app import config, emoji
+    from app.keyboards.bots_kb import filters
+    from app.keyboards.system_kb import confirm_keyboard
+    from telebot.apihelper import ApiTelegramException
+
+    monkeypatch.setattr(config, "PULSE_EMOJI", False)
+    kb = filters("status", 0, isolated.settings()[1])
+    styled = emoji.deliver(lambda _, markup: markup, "test", kb, uid=1)
+    rows = styled.to_dict()["inline_keyboard"]
+    assert rows[0][0]["style"] == "primary"
+    assert "style" not in rows[1][0]
+    assert "style" not in kb.to_dict()["inline_keyboard"][0][0]
+    error = ApiTelegramException(
+        "sendMessage", None, {"error_code": 400, "description": "BUTTON_STYLE_INVALID"}
+    )
+    send = Mock(side_effect=[error, True])
+    confirm = confirm_keyboard("token")
+    assert emoji.deliver(send, "test", confirm, uid=1)
+    first, retry = send.call_args_list
+    assert first.args[1].to_dict()["inline_keyboard"][0][0]["style"] == "success"
+    assert retry.args[1] is confirm
+
+
+def test_upgrade_appearance(isolated):
+    with isolated.connection() as conn:
+        conn.execute("ALTER TABLE settings RENAME TO old_settings")
+        conn.execute("""CREATE TABLE settings AS
+            SELECT chat_id, summary_interval, next_summary, notify_disconnect, compact,
+                   notify_ipc, bot_filter, previous_interval FROM old_settings""")
+        conn.execute("CREATE UNIQUE INDEX admin_id ON settings(chat_id)")
+        conn.execute("UPDATE settings SET compact=0, bot_filter='farm' WHERE chat_id=1")
+    isolated.initialize()
+    assert isolated.appearance(1) == (1, "motion")
+    assert isolated.settings()[1]["bot_filter"] == "farm"
+    assert isolated.settings()[1]["compact"] == 0

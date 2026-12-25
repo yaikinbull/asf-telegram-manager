@@ -70,7 +70,10 @@ def build_daily_summary(chat_id=OWNER_ID, result=None):
 def notify(bot, uid, message, reply_markup=None):
     try:
         deliver(
-            lambda text, kb: bot.send_message(uid, text, reply_markup=kb), message, reply_markup
+            lambda text, kb: bot.send_message(uid, text, reply_markup=kb),
+            message,
+            reply_markup,
+            uid=uid,
         )
     except Exception:
         log.warning("Telegram notification failed")

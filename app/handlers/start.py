@@ -84,13 +84,14 @@ def handle_message(bot, message):
                 db.clear()
                 render(bot, chat_id, "✅ Таймеры удалены.", banner="timers")
 
-            return ask(bot, chat_id, "Удалить все таймеры игр?", clear)
+            return ask(bot, chat_id, "Удалить все таймеры игр?", clear, danger=True)
         if command == "/reset_timer":
             return ask(
                 bot,
                 chat_id,
                 "Сбросить общий счётчик времени?",
                 lambda: reset_timer(bot, chat_id),
+                danger=True,
             )
         text = "📊 Панель управления"
     if chat_id in USER_WIZARD:

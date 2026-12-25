@@ -90,6 +90,7 @@ def send_config_backup(bot, chat_id):
                     deliver(
                         upload,
                         "📦 " + b("Резервная копия конфигов ASF") + "\n🕒 Дата: " + c(timestamp),
+                        uid=chat_id,
                     )
             finally:
                 archive.unlink(missing_ok=True)
@@ -97,6 +98,7 @@ def send_config_backup(bot, chat_id):
         deliver(
             lambda text, _: bot.send_message(chat_id, text),
             "❌ Ошибка при создании или отправке бэкапа.",
+            uid=chat_id,
         )
 
 

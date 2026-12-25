@@ -86,6 +86,32 @@ class BotTests(unittest.TestCase):
     def labels(self):
         return " ".join(button.text for row in self.panel()[1].keyboard for button in row)
 
+    def test_personal_appearance(self):
+        from app import config, emoji
+
+        other = db.appearance(1)
+        with patch.object(config, "PULSE_EMOJI", True):
+            self.click("display")
+            self.click("emoji:lime")
+            self.assertIn(emoji._LIME["🎨"], self.panel()[0])
+            self.click("toggle_colors")
+            self.assertTrue(
+                all("style" not in b.to_dict() for row in self.panel()[1].keyboard for b in row)
+            )
+            db.initialize()
+            self.assertEqual(db.appearance(2), (0, "lime"))
+            self.assertEqual(db.appearance(1), other)
+            self.click("emoji:standard")
+            self.assertNotIn("<tg-emoji", self.panel()[0])
+            self.click("toggle_colors")
+            self.click("emoji:motion")
+            self.assertIn(emoji._IDS["🎨"], self.panel()[0])
+            self.click("ask_reboot")
+            yes, cancel = self.panel()[1].to_dict()["inline_keyboard"][0]
+            self.assertEqual(yes["style"], "danger")
+            self.assertNotIn("style", cancel)
+            self.click("confirm_cancel")
+
     def test_banners(self):
         self.send("/start")
         self.assertEqual(Path(self.bot.send_photo.call_args.args[1].name).name, "home.jpg")

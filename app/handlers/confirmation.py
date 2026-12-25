@@ -14,13 +14,13 @@ def invalidate(uid):
     _pending.pop(uid, None)
 
 
-def ask(bot, uid, prompt, action, *, cover=None):
+def ask(bot, uid, prompt, action, *, cover=None, danger=False):
     token = token_hex(12)
     sent = render(
         bot,
         uid,
         prompt,
-        reply_markup=confirm_keyboard(token),
+        reply_markup=confirm_keyboard(token, danger=danger),
         banner="confirm",
         cover=cover,
     )

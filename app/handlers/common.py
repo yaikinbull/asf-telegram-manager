@@ -120,7 +120,7 @@ def render(bot, uid, text, reply_markup=None, *, replace=False, banner="home", c
                 raise
             return _render(*args, None)
 
-    return deliver(send, text, reply_markup)
+    return deliver(send, text, reply_markup, uid=uid)
 
 
 def _render(bot, uid, mid, old_header, text, reply_markup, replace, banner, split, cover):
