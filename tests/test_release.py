@@ -510,3 +510,40 @@ def test_release_once(isolated, monkeypatch):
     releases.announce(None, send)
     releases.announce(None, send)
     assert send.call_count == len(isolated.settings())
+
+
+def test_banner_effects(isolated, monkeypatch):
+    from app.services import banner_fx
+    from app.handlers.common import render
+    from io import BytesIO
+    from PIL import Image, ImageChops
+    from telebot.types import InputMediaAnimation, InputMediaPhoto
+    from telebot.apihelper import ApiTelegramException
+
+    bot = Mock()
+    bot.send_animation.return_value.message_id = 18
+    with isolated.connection() as conn:
+        conn.execute("UPDATE settings SET banner_fx='snow' WHERE chat_id=1")
+    isolated.initialize()
+    render(bot, 1, "Menu")
+    bot.send_animation.assert_called_once()
+    render(bot, 1, "Menu 2")
+    assert isinstance(bot.edit_message_media.call_args.kwargs["media"], InputMediaAnimation)
+    bot.edit_message_media.side_effect = [
+        ApiTelegramException(
+            "editMessageMedia", None, {"error_code": 400, "description": "ANIMATION_INVALID"}
+        ),
+        True,
+    ]
+    render(bot, 1, "Menu 3")
+    assert isinstance(bot.edit_message_media.call_args.kwargs["media"], InputMediaPhoto)
+    from app.handlers.common import ASSETS
+
+    for mode in ("snow", "sparks"):
+        data = banner_fx.animate(ASSETS / "home.jpg", mode, True)
+        with Image.open(BytesIO(data)) as gif:
+            assert gif.n_frames == 48 and gif.info["loop"] == 0
+            first = gif.convert("RGB")
+            gif.seek(40)
+            assert ImageChops.difference(first, gif.convert("RGB")).getbbox()
+    assert banner_fx.animate(b"broken", "snow", False) is None

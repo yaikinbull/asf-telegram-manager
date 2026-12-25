@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from app import config
 from app.services.releases import BUILD
+from app.services.banner_fx import MODES
 from app.database import db
 from app.formatting import escaped
 from app.handlers import bots, dashboard, fleet, games, planner, system
@@ -71,6 +72,18 @@ def handle_callbacks(bot, call):
     if data in commands:
         bot.answer_callback_query(call.id)
         return handle_message(bot, SimpleNamespace(chat=call.message.chat, text=commands[data]))
+    if data.startswith("fx:"):
+        effect = data[3:]
+        if effect not in MODES and effect not in ("light", "dense"):
+            return bot.answer_callback_query(call.id, STALE)
+        with db.connection() as conn:
+            if effect in MODES:
+                conn.execute("UPDATE settings SET banner_fx=? WHERE chat_id=?", (effect, uid))
+            else:
+                conn.execute(
+                    "UPDATE settings SET fx_dense=? WHERE chat_id=?", (int(effect == "dense"), uid)
+                )
+        data = "display"
     display_actions = {
         "toggle_display": "compact",
         "toggle_colors": "button_colors",
@@ -125,6 +138,22 @@ def handle_callbacks(bot, call):
             description = "🎨 <b>Отображение</b>\nСейчас: " + (
                 "компактный вид" if compact else "подробный вид"
             )
+            description += "\n\nЭффект баннера · " + MODES[options["banner_fx"]]
+            rows.append(
+                [
+                    (("✓ " if key == options["banner_fx"] else "") + label, "fx:" + key)
+                    for key, label in MODES.items()
+                ]
+            )
+            if options["banner_fx"] != "off":
+                rows.append(
+                    [
+                        (("✓ " if options["fx_dense"] == i else "") + label, action)
+                        for i, (label, action) in enumerate(
+                            [("Лёгкий", "fx:light"), ("Густой", "fx:dense")]
+                        )
+                    ]
+                )
             if config.PULSE_EMOJI:
                 description += "\n\nЭмодзи · анимация, статика или обычные"
                 rows.append(

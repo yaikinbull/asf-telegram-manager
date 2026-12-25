@@ -72,6 +72,10 @@ def initialize():
         """)
         conn.execute("BEGIN IMMEDIATE")
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(settings)")}
+        if "banner_fx" not in columns:
+            conn.execute("ALTER TABLE settings ADD COLUMN banner_fx TEXT NOT NULL DEFAULT 'off'")
+        if "fx_dense" not in columns:
+            conn.execute("ALTER TABLE settings ADD COLUMN fx_dense INTEGER NOT NULL DEFAULT 0")
         if "notify_release" not in columns:
             conn.execute(
                 "ALTER TABLE settings ADD COLUMN notify_release INTEGER NOT NULL DEFAULT 1"

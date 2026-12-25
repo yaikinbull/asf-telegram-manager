@@ -7,7 +7,8 @@ from threading import Timer
 from types import SimpleNamespace
 
 from telebot.apihelper import ApiTelegramException
-from telebot.types import InputMediaPhoto, ReplyKeyboardRemove
+from app.services import banner_fx
+from telebot.types import InputMediaAnimation, InputMediaPhoto, ReplyKeyboardRemove
 
 from app.database import db
 from app.emoji import deliver
@@ -63,7 +64,7 @@ def _save_panel(uid, mid, header):
 def _photo(path):
     if isinstance(path, bytes):
         stream = BytesIO(path)
-        stream.name = getattr(path,"name","cover.jpg")
+        stream.name = getattr(path, "name", "cover.jpg")
         return stream
     return path.open("rb")
 
@@ -72,7 +73,12 @@ def _edit(bot, uid, mid, path, text, markup):
     try:
         if path:
             with _photo(path) as photo:
-                media = InputMediaPhoto(photo, caption=text, parse_mode="HTML")
+                kind = (
+                    InputMediaAnimation
+                    if isinstance(path, banner_fx.Animation)
+                    else InputMediaPhoto
+                )
+                media = kind(photo, caption=text, parse_mode="HTML")
                 bot.edit_message_media(
                     media=media, chat_id=uid, message_id=mid, reply_markup=markup
                 )
@@ -103,9 +109,36 @@ def render(bot, uid, text, reply_markup=None, *, replace=False, banner="home", c
         reply_markup = cancel_wizard_keyboard() if uid in USER_WIZARD else keyboard()
     split = len(text.encode("utf-16-le")) > 2048
 
+    path = ASSETS / (banner + ".jpg")
+    if cover and not split:
+        path = cover
+    with db.connection() as conn:
+        options = conn.execute(
+            "SELECT banner_fx,fx_dense FROM settings WHERE chat_id=?", (uid,)
+        ).fetchone()
+    animation = banner_fx.animate(path, *options) if options else None
+
     def send(body, markup):
         args = bot, uid, mid, old_header, body, markup, replace, banner, split
         try:
+            if animation:
+                try:
+                    return _render(*args, animation)
+                except ApiTelegramException as exc:
+                    if exc.error_code != 400 or not any(
+                        word in exc.description.lower()
+                        for word in (
+                            "animation",
+                            "media_empty",
+                            "media_invalid",
+                            "video",
+                            "gif",
+                            "image_process",
+                            "file is too big",
+                            "document_invalid",
+                        )
+                    ):
+                        raise
             return _render(*args, cover)
         except ApiTelegramException as exc:
             if (
@@ -127,7 +160,7 @@ def _render(bot, uid, mid, old_header, text, reply_markup, replace, banner, spli
     path = ASSETS / (banner + ".jpg")
     if not path.is_file():
         path = None
-    if cover and not split:
+    if cover and (not split or isinstance(cover, banner_fx.Animation)):
         path = cover
     if mid and not replace:
         if split and old_header and path:
@@ -151,11 +184,12 @@ def _render(bot, uid, mid, old_header, text, reply_markup, replace, banner, spli
             conn.execute("INSERT OR REPLACE INTO metadata VALUES(?, '1')", (f"inline:{uid}",))
     header = None
     if path:
+        send_media = bot.send_animation if isinstance(path, banner_fx.Animation) else bot.send_photo
         with _photo(path) as photo:
             if split:
-                header = bot.send_photo(uid, photo, disable_notification=True).message_id
+                header = send_media(uid, photo, disable_notification=True).message_id
             else:
-                sent = bot.send_photo(
+                sent = send_media(
                     uid,
                     photo,
                     caption=text,

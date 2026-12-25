@@ -1,0 +1,120 @@
+"""Looping particle layers for Telegram animations, using a single shared palette."""
+
+import math
+import random
+from functools import lru_cache
+from io import BytesIO
+from threading import BoundedSemaphore
+
+try:
+    from PIL import Image, ImageDraw, ImageChops
+except ImportError:
+    Image = None
+
+MODES = {"off": "Выкл", "snow": "Снег", "sparks": "Искры"}
+_slot = BoundedSemaphore(1)
+FRAMES = 48
+
+
+class Animation(bytes):
+    name = "pulse.gif"
+
+
+def _particles(snow, dense):
+    rng = random.Random(731)
+    for _ in range((78 if dense else 36) if snow else (41 if dense else 19)):
+        depth = rng.random()
+        yield rng.random(), rng.random(), depth, rng.uniform(0, math.tau)
+
+
+def _frame(base, particles, snow, t):
+    image = base.copy()
+    d = ImageDraw.Draw(image)
+    w, h = image.size
+    for x, y, depth, phase in particles:
+        near = depth > 0.84
+        if snow:
+            # One full fall for distant flakes, two for the foreground.
+            cy = (y + t * (2 if near else 1)) % 1
+            cx = (x + 0.024 * math.sin(math.tau * t + phase) + 0.065 * cy) % 1
+        else:
+            cy = (y - t) % 1
+            cx = (x + 0.19 * (1 - cy) + 0.012 * math.sin(math.tau * t + phase)) % 1
+        fade = min(1, cy * 10, (1 - cy) * 10)
+        glow = 0.55 + 0.45 * math.sin(math.tau * 2 * t + phase)
+        color = int((2 + depth * 3 + glow * 2) * fade)
+        if not color:
+            continue
+        px, py = int(cx * w), int(cy * h)
+        if snow:
+            r = 2 if near else int(depth > 0.35)
+            if r:
+                d.ellipse((px - r, py - r, px + r, py + r), fill=248 + color)
+            else:
+                d.point((px, py), fill=248 + color)
+        else:
+            length = int(4 + depth * 12)
+            for k in range(length):
+                d.point((px - k // 2, py + k), fill=248 + max(1, int(color * (1 - k / length))))
+            d.line((px - 1, py, px + 1, py), fill=248 + color)
+    return image
+
+
+@lru_cache(maxsize=12)
+def _encode(data, mode, dense):
+    with Image.open(BytesIO(data), formats=["JPEG"]) as pic:
+        if max(pic.size) > 2048:
+            return None
+        pic.thumbnail((768, 360))
+        base = pic.convert("RGB").quantize(248, method=Image.Quantize.FASTOCTREE)
+    snow = mode == "snow"
+    palette = base.getpalette()[:744]
+    palette.extend([0] * (744 - len(palette)))
+    target = (238, 250, 255) if snow else (195, 255, 78)
+    for i in range(8):
+        palette.extend(int(c * (0.19 + 0.115 * i)) for c in target)
+    base.putpalette(palette)
+    particles = list(_particles(snow, dense))
+
+    def deltas():
+        previous = None
+        for i in range(FRAMES):
+            current = _frame(base, particles, snow, i / FRAMES)
+            if previous is None:
+                yield current
+            else:
+                changed = ImageChops.difference(previous, current).point(
+                    [0] + [255] * 255, mode="L"
+                )
+                delta = Image.new("P", base.size, 248)
+                delta.putpalette(palette)
+                delta.paste(current, (0, 0), changed)
+                yield delta
+            previous = current
+
+    frames = deltas()
+    out = BytesIO()
+    next(frames).save(
+        out,
+        "GIF",
+        save_all=True,
+        append_images=frames,
+        loop=0,
+        duration=80,
+        optimize=False,
+        disposal=1,
+        transparency=248,
+    )
+    return Animation(out.getvalue())
+
+
+def animate(source, mode, dense):
+    if Image is None or mode not in ("snow", "sparks") or not _slot.acquire(blocking=False):
+        return None
+    try:
+        data = source if isinstance(source, bytes) else source.read_bytes()
+        return _encode(data, mode, dense)
+    except (OSError, ValueError, RuntimeError, Image.DecompressionBombError):
+        return None
+    finally:
+        _slot.release()
