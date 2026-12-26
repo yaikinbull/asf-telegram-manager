@@ -24,7 +24,7 @@ from app.services import cards as banners
 from app.services import plans, steam
 from app.services.accounts import get_bot_names
 from app.services.asf_api import IPCError, fetch_bots, send_asf_command
-from app.services.fleet import flags, idle_title, page_of, select, status
+from app.services.fleet import flags, occupied, idle_title, page_of, select, status
 from app.services.games import cover as game_cover
 
 HEADINGS = {
@@ -239,7 +239,7 @@ def _card_game(info, active, actual, steam_app):
     if actual or steam_app:
         return actual or idle_title(steam_app), steam_app
     online, farming, paused = flags(info)
-    if not online or info.get("PlayingBlocked"):
+    if not online or occupied(info):
         return "", ""
     if active:
         return active[1], str(active[0])
@@ -279,9 +279,13 @@ def menu(bot, call, name, feedback=None):
     active = plans.active_games().get(name)
     if active and online:
         titles = [active[1]]
+    if occupied(info):
+        titles = []
     state = (
         "🔴 Оффлайн"
         if not online
+        else "⏸ Библиотека занята"
+        if occupied(info)
         else "🟢 Игра по плану"
         if active
         else "⏸ Пауза"

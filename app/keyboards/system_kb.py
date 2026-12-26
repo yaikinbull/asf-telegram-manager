@@ -12,7 +12,7 @@ def sys_inline_keyboard():
 
 def server_keyboard():
     return keyboard(
-        [("🔄 Обновить", "view_server")],
+        [("🔄 Обновить", "view_server"), ("🎛 Диагностика", "ops:diagnostics")],
         [("♻️ Рестарт ASF", "ask_restart"), ("🔴 Ребут VPS", "ask_reboot")],
     )
 

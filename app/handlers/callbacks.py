@@ -43,6 +43,10 @@ def handle_callbacks(bot, call):
         call.message = copy(call.message)
         call.message.message_id = mid
     USER_WIZARD.pop(uid, None)
+    if data.startswith("ops:"):
+        from app.handlers import maintenance
+
+        return maintenance.route(bot, call)
     if data.startswith("tools:"):
         from app.handlers import tools
 
@@ -136,7 +140,11 @@ def handle_callbacks(bot, call):
                 bot,
                 uid,
                 "📦 <b>Резервные копии</b>\nАрхив содержит конфиденциальные данные ASF.",
-                keyboard([("📦 Скачать архив", "backup")], back="settings"),
+                keyboard(
+                    [("📦 Скачать архив", "backup")],
+                    *([[("🔐 Автобэкапы", "ops:backup")]] if uid == config.OWNER_ID else []),
+                    back="settings",
+                ),
                 banner="backup",
             )
         if data == "about":

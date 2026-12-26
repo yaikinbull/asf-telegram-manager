@@ -23,3 +23,6 @@ logs/
 *.sqlite
 .env.*
 !.env.example
+
+/backups/
+*.zip.gpg

@@ -75,6 +75,20 @@ def initialize():
         CREATE TABLE IF NOT EXISTS admin_log (
           id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL NOT NULL, uid INTEGER NOT NULL, action TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS inventory_watch (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER UNIQUE NOT NULL, app TEXT NOT NULL,
+          hours INTEGER NOT NULL, due INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS inventory_baseline (
+          watch INTEGER NOT NULL, sid TEXT NOT NULL, items TEXT NOT NULL, updated INTEGER NOT NULL,
+          PRIMARY KEY(watch,sid)
+        );
+        CREATE TABLE IF NOT EXISTS inventory_history (
+          id INTEGER PRIMARY KEY, uid INTEGER NOT NULL, app TEXT NOT NULL, created INTEGER NOT NULL,
+          cents INTEGER NOT NULL, accounts INTEGER NOT NULL, scanned INTEGER NOT NULL,
+          priced INTEGER NOT NULL, missing INTEGER NOT NULL, coverage TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS inventory_recent ON inventory_history(uid,app,created);
         CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
         conn.execute("BEGIN IMMEDIATE")

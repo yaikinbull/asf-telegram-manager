@@ -76,6 +76,7 @@ def overview(bot, uid, page=0):
     lines = ["📖 <b>Планы фермы</b> · " + time.strftime("%H:%M %Z")]
     states = {
         "waiting": "Ожидание",
+        "occupied": "Библиотека занята",
         "declined": "ASF отклонил запуск",
         "starting": "Запуск",
         "running": "Активен",

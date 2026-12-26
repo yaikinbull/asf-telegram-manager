@@ -11,7 +11,7 @@ from app.database import db
 from app.handlers.access import admin_only
 from app.handlers.callbacks import handle_callbacks
 from app.handlers.start import handle_message
-from app.services import inventory
+from app.services import inventory, backups
 from app.services.logging_setup import setup_logging
 from app.services.monitor import monitor_asf, notify
 from app.services.releases import maintain
@@ -23,6 +23,23 @@ def safe_log(record):
     record.args = (record.levelname,)
     record.exc_info = record.exc_text = record.stack_info = None
     return True
+
+
+def maintenance(bot, stop, log):
+    def send(uid, text):
+        return notify(bot, uid, text)
+
+    while not stop.wait(60):
+        try:
+            backups.run_due(send)
+        except Exception:
+            log.warning("Backup scheduler failed")
+        if stop.is_set():
+            return
+        try:
+            inventory.scheduled(send, stop)
+        except Exception:
+            log.warning("Inventory scheduler failed")
 
 
 def main():
@@ -50,6 +67,8 @@ def main():
     worker.start()
     cleaner = threading.Thread(target=maintain, args=(bot, stop, notify), name="notifications")
     cleaner.start()
+    jobs = threading.Thread(target=maintenance, args=(bot, stop, log), name="maintenance")
+    jobs.start()
     try:
         try:
             bot.set_my_commands(
@@ -76,6 +95,7 @@ def main():
         bot.stop_bot()
         worker.join()
         cleaner.join()
+        jobs.join()
 
         inventory.shutdown()
         signal.signal(signal.SIGTERM, previous)

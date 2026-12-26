@@ -5,7 +5,7 @@ import time
 
 from app.database import db
 from app.services import plans
-from app.services.fleet import flags
+from app.services.fleet import flags, occupied
 
 DAY = 86400
 MAX_GAP = 300
@@ -15,10 +15,10 @@ PAGE = 5
 def games(accounts, active=None):
     for name, info in accounts.items():
         online, farming, paused = flags(info)
-        if online and active and name in active and not info.get("PlayingBlocked"):
+        if online and active and name in active and not occupied(info):
             yield name, active[name][0]
             continue
-        if not online or paused or info.get("PlayingBlocked"):
+        if not online or paused or occupied(info):
             continue
         if farming:
             items = info["CardsFarmer"].get("CurrentGamesFarming") or []

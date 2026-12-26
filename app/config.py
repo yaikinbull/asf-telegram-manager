@@ -54,3 +54,5 @@ PULSE_EMOJI = (
 )
 
 STEAM_WEB_API_KEY = os.getenv("STEAM_WEB_API_KEY", "").strip()
+
+BACKUP_PUBLIC_KEY = os.getenv("BACKUP_PUBLIC_KEY", "").strip()

@@ -10,10 +10,20 @@ SIZE = 10
 TITLES = {aid: title for title, aid in GAMES.values() if aid != "0" and "," not in aid}
 
 
+def occupied(info):
+    """ASF exposes IsPlayingPossible. Older bridges also report PlayingBlocked."""
+    return bool(
+        info.get("IsConnectedAndLoggedOn")
+        and (info.get("IsPlayingPossible") is False or info.get("PlayingBlocked"))
+    )
+
+
 def flags(info):
     farmer = info.get("CardsFarmer") or {}
     online = bool(info.get("IsConnectedAndLoggedOn"))
-    paused = online and bool(farmer.get("Paused") or farmer.get("IsPaused") or info.get("Paused"))
+    paused = online and bool(
+        farmer.get("Paused") or farmer.get("IsPaused") or info.get("Paused") or occupied(info)
+    )
     farming = online and not paused and bool(farmer.get("NowFarming"))
     return online, farming, paused
 
@@ -81,6 +91,8 @@ def status(result, names, compact):
         label = b(escaped(name, 70))
         if not online:
             lines.append("🔴 " + label + ("" if compact else " — Не в сети (оффлайн / ждёт код)"))
+        elif occupied(info):
+            lines.append("⏸ " + label + " — Библиотека занята")
         elif paused:
             lines.append("⏸ " + label + " — Пауза")
         elif compact:

@@ -9,7 +9,8 @@ from datetime import datetime
 from app.config import ADMIN_IDS, OWNER_ID
 from app.database import db
 from app.formatting import escaped
-from app.services.asf_api import IPCError, Rejected, execute
+from app.services.asf_api import IPCError, Rejected, execute, fetch_bots
+from app.services.fleet import occupied
 from app.services.storage import changes
 
 log = logging.getLogger("asf_manager")
@@ -58,6 +59,21 @@ def active_games():
 def check_free(name):
     if any(name == "ASF" or r["bot_name"] == name for r in all_plans()):
         raise IPCError("Сначала отмените план для аккаунта в меню «Игры → Мои планы».")
+
+
+def check_launch(name, app_id):
+    check_free(name)
+    if str(app_id) == "0":
+        return
+    accounts = fetch_bots()
+    if any(
+        occupied(info)
+        for n, info in accounts.items()
+        if name == "ASF" or n.casefold() == name.casefold()
+    ):
+        raise IPCError(
+            "Библиотека Steam занята. Запуск отменён для всего выбора. Повторите после игры."
+        )
 
 
 def create(uid, state):
@@ -122,7 +138,7 @@ def _tick(row, info, now):
     schedule = bool(row["days"])
     elapsed = row["elapsed"]
     title = escaped(name, 80) + " · " + escaped(row["title"], 90)
-    ready = info.get("IsConnectedAndLoggedOn") and not info.get("PlayingBlocked")
+    ready = info.get("IsConnectedAndLoggedOn") and not occupied(info)
     previous = row["observed"]
     if not schedule and state == "running" and ready and previous and 0 <= now - previous <= 150:
         elapsed += now - previous
@@ -137,6 +153,12 @@ def _tick(row, info, now):
     if state == "declined":
         if schedule and not desired:
             _save(row, "waiting", 0, None)
+        return
+    if occupied(info):
+        # Steam already suspended ASF. Do not send play commands during the owner's session.
+        if state in ("running", "starting"):
+            _save(row, "occupied", elapsed, None)
+            return "⏸ Библиотека занята. План приостановлен · " + title
         return
     if not desired:
         if state == "waiting":
@@ -159,7 +181,7 @@ def _tick(row, info, now):
         _remove(row)
         return f"🏁 Достигнута расчётная цель {row['goal']:g} ч · " + title
     if not ready:
-        if state != "waiting":
+        if state not in ("waiting", "occupied"):
             _save(row, "starting", elapsed, None)
         return
     if state != "running":

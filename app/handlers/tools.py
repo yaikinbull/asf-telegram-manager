@@ -69,7 +69,12 @@ def report(bot, uid, page):
         bot,
         uid,
         "\n".join(lines),
-        keyboard(*nav, [("Обновить отчёт", f"tools:report:{page}")], back="tools:market"),
+        keyboard(
+            *nav,
+            [("Обновить отчёт", f"tools:report:{page}")],
+            [("📈 История стоимости", f"ops:values:{app}:7")],
+            back="tools:market",
+        ),
         banner="status",
     )
 
@@ -83,6 +88,7 @@ def market(bot, uid):
         keyboard(
             keys[:2],
             keys[2:],
+            [("📈 Стоимость", "ops:values:730:7"), ("🔔 Предметы", "ops:watch")],
             *([[("Последний отчёт", "tools:report:0")]] if inventory.report(uid) else []),
             back="view_status",
         ),

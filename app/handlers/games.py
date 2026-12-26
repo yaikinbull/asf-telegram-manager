@@ -81,7 +81,7 @@ def play_game(bot, call, favorite=None):
         bot.answer_callback_query(call.id, "Требуется подтверждение")
 
         def apply_game():
-            plans.check_free(t_bot)
+            plans.check_launch(t_bot, app_id)
             res = execute(f"play {t_bot} {app_id}")
             update_idle_config(t_bot, app_id, mode="set")
             safe_edit(
@@ -167,7 +167,7 @@ def process_game(bot, chat_id, text, state, mode):
             def apply_game():
                 end_ts = time.time() + hrs * 3600.0
                 end_dt = datetime.datetime.fromtimestamp(end_ts).strftime("%d.%m %H:%M")
-                plans.check_free(t_bot)
+                plans.check_launch(t_bot, aid)
                 execute(f"play {t_bot} {aid}")
                 update_idle_config(t_bot, aid, mode="set")
                 db.schedule(
@@ -225,7 +225,7 @@ def process_game(bot, chat_id, text, state, mode):
         ids_csv = ",".join(found_ids)
 
         def apply_game():
-            plans.check_free(t_bot)
+            plans.check_launch(t_bot, ids_csv)
             res = execute(f"play {t_bot} {ids_csv}")
             update_idle_config(t_bot, ids_csv, mode="set")
             msg = (

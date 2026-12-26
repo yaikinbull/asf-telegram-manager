@@ -2,6 +2,9 @@
 
 import re
 import time
+from dataclasses import dataclass
+from app.database import economy
+from app.formatting import escaped
 from collections import Counter, OrderedDict
 from threading import Lock, Thread, Event
 
@@ -16,6 +19,7 @@ _reports = {}
 _stop = Event()
 _worker = None
 _next = 0
+_current_job = None
 
 
 class Limited(Exception):
@@ -60,7 +64,17 @@ def price(app, name):
     return value
 
 
-def estimate(sid, app):
+@dataclass
+class Snapshot:
+    cents: int
+    priced: int
+    missing: int
+    items: Counter
+    labels: dict
+    complete: bool
+
+
+def estimate(sid, app, snapshots=None, name=None):
     if not sid:
         return "нет SteamID", 0
     data = _get(f"inventory/{sid}/{app}/{'6' if app == '753' else '2'}", l="english", count=2000)
@@ -68,28 +82,50 @@ def estimate(sid, app):
         return "закрыт или недоступен", 0
 
     def key(x):
-        return x["classid"], x.get("instanceid", "0")
+        return str(x["classid"]) + ":" + str(x.get("instanceid", "0"))
 
-    names = {
-        key(d): d.get("market_hash_name")
-        for d in data.get("descriptions", [])
-        if d.get("marketable") == 1
-    }
+    descriptions = {key(d): d for d in data.get("descriptions", [])}
+    assets = data.get("assets", [])
+    if not assets and data.get("total_inventory_count") != 0:
+        return "нет данных Steam", 0
     counts = Counter()
-    for asset in data.get("assets", []):
-        counts[names.get(key(asset))] += int(asset.get("amount", 1))
+    for asset in assets:
+        amount = int(asset.get("amount", 1))
+        if amount <= 0:
+            raise ValueError
+        counts[key(asset)] += amount
     total = priced = 0
-    for name, count in counts.items():
-        cents = price(app, name) if name else None
+    labels = {}
+    for item, count in counts.items():
+        desc = descriptions.get(item, {})
+        market = desc.get("market_hash_name")
+        cents = price(app, market) if market and desc.get("marketable") == 1 else None
+        labels[item] = (market or desc.get("name") or "Предмет " + item, cents)
         if cents is not None:
             total += count * cents
             priced += count
     missing = sum(counts.values()) - priced
-    note = " · первые 2000" if data.get("more_items") else ""
+    complete = not data.get("more_items") and len(assets) == int(
+        data.get("total_inventory_count", len(assets))
+    )
+    if snapshots is not None:
+        snapshots[sid] = (name, Snapshot(total, priced, missing, counts, labels, complete))
+    note = "" if complete else " · частично"
     return f"${total / 100:.2f} · оценено {priced}, без цены {missing}{note}", total
 
 
-def _scan(uid, app, accounts):
+def digest(app, additions):
+    lines = [f"📦 <b>{GAMES[app]} · новые предметы</b> · +{sum(r[2] for r in additions)}"]
+    for name, item, amount, cents in additions[:10]:
+        value = f"≈ ${amount * cents / 100:.2f}" if cents is not None else "без цены"
+        lines.append(f"{escaped(name, 48)} · {escaped(item, 100)} ×{amount} · {value}")
+    if len(additions) > 10:
+        lines.append(f"Ещё позиций: {len(additions) - 10}")
+    return "\n".join(lines)
+
+
+def _scan(uid, app, accounts, job=None, notify=None):
+    snapshots = {}
     rows = []
     total = 0
     status = "Готово"
@@ -98,15 +134,35 @@ def _scan(uid, app, accounts):
             if _stop.is_set():
                 raise Limited
             try:
-                line, amount = estimate(steam_id(info), app)
+                sid = steam_id(info)
+                if sid in snapshots:
+                    line, amount = "повтор SteamID", 0
+                else:
+                    line, amount = estimate(sid, app, snapshots, name)
             except (TypeError, KeyError, ValueError, AttributeError):
                 line, amount = "ошибка данных Steam", 0
             rows.append((name, line))
             total += amount
             with _lock:
                 _reports[uid] = (app, "Проверка", len(accounts), total, tuple(rows))
+        if not _stop.is_set():
+            added = economy.save(uid, app, len(accounts), snapshots, job)
+            if added and notify:
+                notify(uid, digest(app, added))
+            if job and not any(record.complete for _, record in snapshots.values()) and notify:
+                notify(
+                    uid,
+                    "⚠️ "
+                    + GAMES[app]
+                    + " · не получено полных инвентарей. Проверьте доступность Steam и настройки приватности.",
+                )
     except Limited:
         status = "Остановлено · лимит Steam"
+        if job and notify and not _stop.is_set():
+            notify(
+                uid,
+                "⚠️ " + GAMES[app] + " · лимит Steam. Сравнение пропущено до следующей проверки.",
+            )
     except Exception:
         status = "Проверка прервана"
     finally:
@@ -116,14 +172,17 @@ def _scan(uid, app, accounts):
             _reports[uid] = (app, status, len(accounts), total, tuple(rows))
 
 
-def start(uid, app, accounts):
-    global _worker
+def start(uid, app, accounts, job=None, notify=None):
+    global _worker, _current_job
     with _lock:
         if _worker and _worker.is_alive():
             return False
+        if job and not economy.claim(job):
+            return False
         _stop.clear()
+        _current_job = job["id"] if job else None
         _reports[uid] = (app, "Проверка", len(accounts), 0, ())
-        _worker = Thread(target=_scan, args=(uid, app, accounts), daemon=True)
+        _worker = Thread(target=_scan, args=(uid, app, accounts, job, notify), daemon=True)
         _worker.start()
         return True
 
@@ -139,7 +198,31 @@ def cancel(uid):
             _stop.set()
 
 
+def configure(uid, app, hours):
+    with _lock:
+        economy.configure(uid, app, hours)
+        job = economy.watch(uid)
+        if (
+            _current_job
+            and (not job or job["id"] != _current_job)
+            and uid in _reports
+            and _reports[uid][1] == "Проверка"
+        ):
+            _stop.set()
+
+
 def shutdown():
     _stop.set()
     if _worker:
         _worker.join(timeout=10)
+
+
+def scheduled(notify, stop):
+    from app.services.asf_api import fetch_bots
+
+    job = economy.due()
+    if not job or (_worker and _worker.is_alive()) or _next - time.monotonic() > 5:
+        return
+    accounts = fetch_bots()
+    if accounts and not stop.is_set():
+        start(job["uid"], job["app"], accounts, job, notify)
