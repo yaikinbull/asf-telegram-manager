@@ -45,6 +45,11 @@ def initialize():
           day INTEGER NOT NULL, action TEXT NOT NULL, hits INTEGER NOT NULL,
           PRIMARY KEY(day,action)
         );
+        CREATE TABLE IF NOT EXISTS demo_waitlist (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL UNIQUE,
+          username TEXT NOT NULL, plan TEXT NOT NULL, created INTEGER NOT NULL,
+          source TEXT NOT NULL, reviewed INTEGER NOT NULL DEFAULT 0
+        );
         CREATE TABLE IF NOT EXISTS demo_visitors (uid INTEGER PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS timers (
           id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL,
@@ -157,6 +162,11 @@ def initialize():
         CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
         conn.execute("BEGIN IMMEDIATE")
+        guest_columns = {r["name"] for r in conn.execute("PRAGMA table_info(demo_activity)")}
+        if "source" not in guest_columns:
+            conn.execute("ALTER TABLE demo_activity ADD COLUMN source TEXT NOT NULL DEFAULT ''")
+        if "saw_plans" not in guest_columns:
+            conn.execute("ALTER TABLE demo_activity ADD COLUMN saw_plans INTEGER NOT NULL DEFAULT 0")
         if "queue" not in {r["name"] for r in conn.execute("PRAGMA table_info(game_plans)")}:
             conn.execute("ALTER TABLE game_plans ADD COLUMN queue TEXT NOT NULL DEFAULT '[]'")
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(settings)")}

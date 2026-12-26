@@ -371,3 +371,26 @@ def demo(title, accent):
         return _jpeg(im, "demo")
     except (OSError, ValueError, RuntimeError):
         return None
+
+
+def launch(title, accent):
+    """Reusable launch cards; never put guest identifiers in the Telegram media cache."""
+    if Image is None:
+        return None
+    try:
+        im = Image.new("RGB", SIZE, INK)
+        d = _header(im, "РАННИЙ ДОСТУП", "PULSE")
+        levels = {"PULSE Free": 1, "PULSE Plus": 2, "PULSE Pro": 3}
+        count = levels.get(title, 3)
+        _text(d, 40, 205, title, 53, WHITE, 550)
+        subtitle = "Без оплаты" if title in ("Личный кабинет", "Лист ожидания") else "До запуска"
+        _text(d, 42, 293, subtitle, 30, accent, 535)
+        for i in range(3):
+            x = 611 + i * 73
+            d.polygon(
+                [(x, 337), (x + 101, 138), (x + 157, 138), (x + 56, 337)],
+                fill=accent if i < count else RULE,
+            )
+        return _jpeg(im, "launch")
+    except (OSError, ValueError, RuntimeError):
+        return None

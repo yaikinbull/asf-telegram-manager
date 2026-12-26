@@ -1,4 +1,4 @@
-"""Public simulator. All actions are local to a bounded, short-lived chat session."""
+"""Guest panel. Simulation is session-local; only explicit launch requests persist separately."""
 
 import logging
 from collections import OrderedDict
@@ -16,6 +16,7 @@ from telebot.types import InputMediaPhoto
 from app import config
 from app.database import db
 from app.emoji import deliver, pack_link
+from app.handlers import cabinet
 from app.keyboards.main_kb import keyboard
 from app.services import audience, cards
 from app.services.progress import THEMES
@@ -25,6 +26,8 @@ MAX_SESSIONS = 512
 COMMANDS = {
     "/start": "home",
     "/demo": "home",
+    "/cabinet": "cabinet",
+    "/tariffs": "tariffs",
     "/help": "help",
     "/status": "accounts",
     "/profile": "profile",
@@ -66,13 +69,25 @@ def command(event):
     return (event.text or "").strip().partition(" ")[0].partition("@")[0].lower()
 
 
+def campaign(event):
+    if command(event) == "/start":
+        payload = (event.text or "").strip().partition(" ")[2].strip()
+        if payload.startswith("demo_") and payload[5:] in audience.CAMPAIGNS:
+            return payload[5:]
+    return None
+
+
 def preview(event, callback):
     if callback:
         return (event.data or "").startswith("demo:")
-    return command(event) == "/demo" or (event.text or "").strip() == "/start demo"
+    return (
+        command(event) in ("/demo", "/cabinet", "/tariffs")
+        or (event.text or "").strip() == "/start demo"
+        or campaign(event) is not None
+    )
 
 
-def panel(state, action, now):
+def panel(state, action, now, user):
     """Only receives actions from COMMANDS or buttons on the current demo panel."""
     state.expire(now)
     key, _, arg = action.partition(":")
@@ -105,14 +120,18 @@ def panel(state, action, now):
 
     back = "home"
     active = sum(state.playing)
-    if action == "welcome":
+    if key in cabinet.ACTIONS:
+        title, body, rows, back = cabinet.screen(user, action)
+    elif action == "welcome":
         title = "Быстрый старт"
         body = (
             "Три учебных аккаунта. Пароль Steam не нужен.\n\n"
             "🎨 Выберите тему и с чего начать. Можно сразу открыть панель."
         )
         if config.DEMO_ANALYTICS:
-            body += "\n\nСчитаем визиты и нажатия. Тема сохраняется на 30 дней."
+            body += (
+                "\n\nСчитаем визиты, источники и интерес к тарифам. Тема сохраняется на 30 дней."
+            )
         if config.DEMO_VISIT_ALERTS:
             body += "\nПри первом входе владелец видит имя, @username и Telegram ID."
         themes = [
@@ -124,6 +143,7 @@ def panel(state, action, now):
             themes[2:],
             [("🤖 Аккаунты", "accounts"), ("🎮 Игры", "games")],
             [("⏱ Таймеры", "timers"), ("📊 Статистика", "stats")],
+            [("👤 Кабинет", "cabinet"), ("⭐ Тарифы", "tariffs")],
             [("Пропустить → Главная", "home")],
         ]
     elif action == "home":
@@ -137,6 +157,7 @@ def panel(state, action, now):
             [("🔐 Guard", "guard"), ("⏱ Таймеры", "timers")],
             [("📊 Статистика", "stats"), ("🖥 Сервер", "server")],
             [("👤 Профиль", "profile"), ("🎨 Стиль", "style")],
+            [("👤 Кабинет", "cabinet"), ("⭐ Тарифы", "tariffs")],
             [("⚙️ Настройки", "settings"), ("🔄 Обновить", "home")],
         ]
     elif action == "accounts":
@@ -226,7 +247,7 @@ def panel(state, action, now):
         title = "Как попробовать"
         body = (
             "Откройте «Аккаунты», выберите игру и таймер на минуту. Обновите экран, чтобы увидеть остановку.\n\n"
-            "Игры и таймеры демо сбрасываются после 30 минут бездействия или перезапуска. Доступа к настоящей ферме нет."
+            "Игры и таймеры демо сбрасываются после 30 минут бездействия или перезапуска. Доступа к настоящей ферме нет.\n\n/cabinet — ваша заявка\n/tariffs — сравнение тарифов. Сброс демо не отменяет заявку."
         )
         rows = [[("🤖 Выбрать аккаунт", "accounts")]]
     else:
@@ -244,7 +265,8 @@ def panel(state, action, now):
         details = (active,)
     elif action == "account":
         details = (state.playing[i], GAMES[state.games[i]])
-    return (title, state.theme, details), "🎛 <b>Демо · " + title + "</b>\n\n" + body, kb
+    prefix = "🎛 <b>" if key in cabinet.ACTIONS else "🎛 <b>Демо · "
+    return (title, state.theme, details), prefix + title + "</b>\n\n" + body, kb
 
 
 @lru_cache(maxsize=64)
@@ -264,13 +286,16 @@ def artwork(title, theme, details):
             clock="DEMO",
             accent=accent,
         )
+    if title in ("Тарифы", "Личный кабинет", "Лист ожидания") or title.startswith("PULSE "):
+        return cards.launch(title, accent)
     if title == "Профиль":
         return cards.public_rank(4, 375, 5, accent, False, sample=True)
     return cards.demo(title, accent)
 
 
-def _render(bot, uid, state, action, now):
-    cache_key, text, kb = panel(state, action, now)
+def _render(bot, user, state, action, now):
+    uid = user.id
+    cache_key, text, kb = panel(state, action, now, user)
     art = artwork(*cache_key)
 
     def send(body, markup):
@@ -388,7 +413,7 @@ def dispatch(bot, event, callback):
             action = "home"
         if not callback:
             state.mid = 0
-        _render(bot, uid, state, action, now)
+        _render(bot, event.from_user, state, action, now)
         with _lock:
             state.last = now
             _sessions[uid] = state
@@ -397,7 +422,13 @@ def dispatch(bot, event, callback):
                 _sessions.popitem(last=False)
         if guest and config.DEMO_ANALYTICS:
             try:
-                audience.record(uid, state.theme, event.data[5:] if callback else None)
+                audience.record(
+                    uid,
+                    state.theme,
+                    event.data[5:] if callback else None,
+                    source=None if callback else campaign(event),
+                    saw_plans=action == "tariffs",
+                )
             except Exception as exc:
                 logging.getLogger("asf_manager").warning(
                     "Demo counters unavailable (%s)", type(exc).__name__

@@ -357,3 +357,202 @@ def test_upgrade_from_existing_demo(analytics):
     db.initialize()
     assert not db.claim_demo_visit(42)
     assert analytics.report(30)[0]["guests"] == 0
+
+
+@pytest.fixture
+def launch(analytics, monkeypatch):
+    from app.services import waitlist
+
+    monkeypatch.setattr(waitlist, "time", analytics.time)
+    return waitlist
+
+
+def test_cabinet_lifecycle(guest, analytics, launch):
+    from app.database import db
+    from app.handlers import demo
+
+    tap = guest.click
+    start = tap("/start demo_github")
+    assert {"demo:cabinet", "demo:tariffs"} <= start.allowed
+    tap("demo:cabinet")
+    tap("demo:tariffs")
+    state = tap("demo:plan:plus")
+    assert "demo:join:plus" in state.allowed
+    assert launch.get(100) is None
+    tap("demo:join:pro")
+    tap("demo:join:plus", mid=543)
+    assert launch.get(100) is None
+    tap("demo:join:plus")
+    entry = launch.get(100)
+    number = entry["id"]
+    assert entry["plan"] == "plus" and entry["source"] == "github"
+    assert launch.pending() == 1
+    assert launch.review(number, "plus", True)
+    tap("demo:join:plus")
+    demo._sessions.clear()
+    db.initialize()
+    tap("/start demo_tiktok")
+    assert f"demo:leave:{number}" in tap("/cabinet").allowed
+    assert launch.pending() == 0
+    tap("/tariffs")
+    assert "demo:join:plus" not in tap("demo:plan:plus").allowed
+    tap("demo:tariffs")
+    tap("demo:plan:free")
+    tap("demo:join:free")
+    updated = launch.get(100)
+    assert updated["id"] == number and updated["created"] == entry["created"]
+    assert updated["plan"] == "free" and launch.pending() == 1
+    assert not launch.review(number, "plus", True)
+    assert analytics.acquisition(7) == [("GitHub", 1, 1, 1)]
+    tap("demo:home")
+    tap("demo:settings")
+    tap("demo:reset")
+    tap("demo:cabinet")
+    tap(f"demo:withdraw:{number}")
+    assert launch.get(100)
+    tap(f"demo:leave:{number}")
+    tap("demo:cabinet")
+    assert launch.get(100)
+    tap(f"demo:leave:{number}")
+    tap(f"demo:withdraw:{number}")
+    assert launch.get(100) is None
+    assert analytics.acquisition(7) == [("GitHub", 1, 1, 0)]
+
+
+def test_launch_isolation_and_analytics_opt_out(guest, analytics, launch, monkeypatch):
+    from app import config
+
+    tap = guest.click
+    tap("/start demo_telegram", uid=1)
+    tap("/tariffs", uid=2)
+    assert "demo:join:pro" not in tap("demo:plan:pro", uid=2).allowed
+    tap("demo:join:pro", uid=2)
+    assert not launch.get(2) and analytics.acquisition(1) == []
+    monkeypatch.setattr(config, "DEMO_ANALYTICS", False)
+    tap("/start demo_telegram")
+    tap("demo:tariffs")
+    tap("demo:plan:pro")
+    tap("demo:join:pro")
+    entry = launch.get(100)
+    assert entry["source"] == "" and analytics.acquisition(1) == []
+    tap("/cabinet", uid=202)
+    tap(f"demo:leave:{entry['id']}", uid=202)
+    tap(f"demo:withdraw:{entry['id']}", uid=202)
+    launch.withdraw(202, entry["id"])
+    assert launch.get(100)
+    assert launch.get(202) is None
+
+
+def test_source_counts(guest, analytics, launch):
+    for uid, payload in enumerate(
+        ("demo_github", "demo_github", "demo_tiktok", "demo_bad<>&", "demo"), 100
+    ):
+        guest.click("/start " + payload, uid=uid)
+    guest.click("/tariffs", uid=100)
+    guest.click("/tariffs", uid=100)
+    guest.click("/tariffs", uid=102)
+    guest.click("demo:plan:pro", uid=102)
+    guest.click("demo:join:pro", uid=102)
+    assert set(analytics.acquisition(1)) == {
+        ("GitHub", 2, 1, 0),
+        ("TikTok", 1, 1, 1),
+        ("Без метки", 2, 0, 0),
+    }
+    guest.clock.return_value += 86400
+    guest.click("/start demo_telegram", uid=102)
+    assert analytics.acquisition(1) == [("TikTok", 1, 0, 0)]
+    assert ("TikTok", 1, 1, 1) in analytics.acquisition(7)
+    guest.clock.return_value += 31 * 86400
+    analytics.prune()
+    assert analytics.acquisition(30) == []
+    assert launch.get(102)["source"] == "tiktok"
+    with pytest.raises(ValueError):
+        analytics.acquisition(90)
+
+
+def test_owner_waitlist_routes(guest, launch, monkeypatch):
+    from app.handlers import owner
+    from app import config
+
+    render = Mock()
+    monkeypatch.setattr(owner, "render", render)
+    guest.bot.user.username = "ExampleBot"
+    for uid in range(10, 18):
+        launch.join(NS(id=uid, username="player_" + str(uid)), "plus" if uid < 16 else "pro")
+    records = launch.page("plus", 99)
+    assert len(records[1]) == 1 and records[2:] == (1, 2)
+    entry = launch.get(10)
+    ident = entry["id"]
+    call = NS(id="q", from_user=NS(id=1))
+
+    def route(action):
+        call.data = "owner:" + action
+        before = guest.bot.answer_callback_query.call_count
+        owner.route(guest.bot, call)
+        assert guest.bot.answer_callback_query.call_count == before + 1
+        args = render.call_args.args
+        keys = [b.callback_data for row in args[3].keyboard for b in row]
+        assert all(len(key.encode()) <= 64 for key in keys)
+        return args[2], keys
+
+    assert "owner:list:all:0" in route("overview:7")[1]
+    assert "owner:links:30" in route("traffic:30")[1]
+    assert "https://t.me/ExampleBot?start=demo_youtube" in route("links:30")[0]
+    assert "owner:list:plus:1" in route("list:plus:0")[1]
+    assert f"owner:entry:{ident}:plus:1" in route("list:plus:1")[1]
+    assert "@player_10" in route(f"entry:{ident}:plus:1")[0]
+    mark = f"mark:{ident}:plus:1:plus:1"
+    before = render.call_count
+    call.from_user.id = 2
+    route(mark)
+    route("list:all:0")
+    route(f"entry:{ident}:plus:1")
+    route("links:7")
+    assert render.call_count == before and launch.pending() == 8
+    call.from_user.id = 1
+    route(mark)
+    assert launch.pending() == 7 and launch.page("new", 0)[0]["new"] == 7
+    launch.withdraw(10, ident)
+    assert "отозвана" in route(f"entry:{ident}:plus:1")[0]
+    assert "отозвана" in route(mark)[0]
+    monkeypatch.setattr(config, "PUBLIC_DEMO", False)
+    before = render.call_count
+    route("list:new:0")
+    assert render.call_count == before
+
+
+def test_duplicate_launch_requests_and_bad_inputs(launch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    user = NS(id=188, username="<bad&name>")
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        rows = list(pool.map(lambda _: launch.join(user, "pro"), range(10)))
+    assert len({r["id"] for r in rows}) == 1
+    assert rows[0]["username"] == ""
+    assert launch.page("all", 0)[0]["all"] == 1
+    with pytest.raises(ValueError):
+        launch.join(user, "invalid")
+    with pytest.raises(ValueError):
+        launch.join(NS(id=1), "free")
+
+
+def test_launch_upgrade_210(analytics, launch, guest):
+    from app.database import db
+    from app.preflight import check
+
+    with db.connection() as conn:
+        conn.executescript("""
+        DROP TABLE demo_activity;
+        DROP TABLE demo_waitlist;
+        CREATE TABLE demo_activity(day INTEGER,uid INTEGER,last_seen INTEGER,theme TEXT,
+        first_visit INTEGER,sessions INTEGER,returned INTEGER,clicks INTEGER,PRIMARY KEY(day,uid));
+        INSERT INTO demo_activity VALUES(0,100,10,'iris',1,1,0,3);
+        """)
+    check()
+    db.initialize()
+    db.initialize()
+    assert analytics.acquisition(1) == [("Нет данных", 1, 0, 0)]
+    assert guest.click("/start demo_vk").theme == "iris"
+    assert analytics.acquisition(1) == [("VK", 1, 0, 0)]
+    assert analytics.report(1)[0]["clicks"] == 3
+    assert launch.pending() == 0

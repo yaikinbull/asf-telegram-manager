@@ -101,6 +101,8 @@ def main():
                     [
                         types.BotCommand("start", "Открыть панель"),
                         preview,
+                        types.BotCommand("cabinet", "Личный кабинет и заявка"),
+                        types.BotCommand("tariffs", "Сравнить тарифы"),
                         types.BotCommand("help", "Помощь"),
                     ]
                 )

@@ -49,7 +49,11 @@ class _PanelButton(InlineKeyboardButton):
 
 def _style(button):
     action = button.callback_data
-    if action in ("demo:accounts", "demo:games"):
+    if action.startswith("demo:join:"):
+        return "success"
+    if action.startswith("demo:withdraw:"):
+        return "danger"
+    if action in ("demo:accounts", "demo:games", "demo:tariffs"):
         return "primary"
     if action == "demo:home" and button.text.startswith("🔄"):
         return "success"
