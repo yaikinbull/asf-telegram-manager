@@ -14,9 +14,9 @@
 
 ## Гостевое демо
 
-[![Девять экранов PULSE в Telegram Desktop](docs/images/pulse.webp)](docs/images/pulse.mp4)
+[![Демо PULSE в Telegram Desktop — от выбора аккаунта и игры до смены темы](docs/images/pulse.webp)](docs/images/pulse.mp4)
 
-[Скачать видео · MP4 · 24 секунды](docs/images/pulse.mp4?raw=true)
+[Скачать обзор со звуком · MP4 · 24 секунды](docs/images/pulse.mp4?raw=true)
 
 [Попробовать PULSE в Telegram](https://t.me/yaikigay?start=demo). В личном чате с @yaikigay нажмите «Старт». Не отправляйте пароль, коды Steam Guard или файлы аккаунта.
 
