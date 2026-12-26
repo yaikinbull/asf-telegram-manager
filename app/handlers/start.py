@@ -25,6 +25,11 @@ def handle_message(bot, message):
     chat_id = message.chat.id
     text = message.text.strip()
     command = text.split()[0].split("@", 1)[0].lower() if text.startswith("/") else ""
+    if command == "/owner":
+        from app.handlers import owner
+
+        USER_WIZARD.pop(chat_id, None)
+        return owner.show(bot, chat_id)
     if command == "/safe":
         USER_WIZARD.pop(chat_id, None)
         return rescue(bot, chat_id)

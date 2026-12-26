@@ -116,9 +116,27 @@ def setup(bot, uid, action, replace=False):
         return home(bot, uid)
     if action in ("compact", "notify_disconnect", "notify_ipc", "summary_interval"):
         db.change_setting(uid, action)
+    if action.startswith("theme:") and action[6:] in progress.THEMES:
+        progress.style(uid, action[6:])
     options = db.settings()[uid]
     prefs = profiles.get(uid)
     tr = prefs.tr
+
+    theme = progress.theme(uid)
+    if action == "themes":
+        buttons = [
+            (("✓ " if key == theme else "") + tr(ru, en), "setup:theme:" + key)
+            for key, (_, ru, en) in progress.THEMES.items()
+        ]
+        return render(
+            bot,
+            uid,
+            tr("🎨 <b>Выберите тему PULSE</b>", "🎨 <b>Choose a PULSE theme</b>"),
+            keyboard(
+                buttons[:2], buttons[2:], [(tr("⬅️ К анкете", "⬅️ Setup"), "setup:open")], back=None
+            ),
+            banner="display",
+        )
 
     def toggle(label, key):
         return ("✅ " if options[key] else "➖ ") + label, "setup:" + key
@@ -127,8 +145,8 @@ def setup(bot, uid, action, replace=False):
         bot,
         uid,
         tr(
-            "🎛 <b>Настроим PULSE</b>\n\nВыберите язык профиля и главной, время и уведомления. ✅ — включено. Настройки сохраняются сразу.",
-            "🎛 <b>Set up PULSE</b>\n\nChoose your home and profile language, time zone and alerts. Other sections are in Russian. ✅ means enabled. Changes are saved right away.",
+            "🎛 <b>Настроим PULSE</b>\n\nВыберите язык профиля и главной, время, тему и уведомления. ✅ — включено. Настройки сохраняются сразу.",
+            "🎛 <b>Set up PULSE</b>\n\nChoose your home and profile language, time zone, theme and alerts. Other sections are in Russian. ✅ means enabled. Changes are saved right away.",
         ),
         keyboard(
             languages(prefs, setup=True),
@@ -139,7 +157,8 @@ def setup(bot, uid, action, replace=False):
                     if options["compact"]
                     else tr("Вид: подробный", "View: detailed"),
                     "setup:compact",
-                )
+                ),
+                ("🎨 " + tr(*progress.THEMES[theme][1:]), "setup:themes"),
             ],
             [
                 toggle(tr("Вылеты", "Disconnects"), "notify_disconnect"),

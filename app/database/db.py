@@ -35,6 +35,16 @@ def initialize():
     DB_PATH.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with connection() as conn:
         conn.executescript("""
+        CREATE TABLE IF NOT EXISTS demo_activity (
+          day INTEGER NOT NULL, uid INTEGER NOT NULL, last_seen INTEGER NOT NULL,
+          theme TEXT NOT NULL, first_visit INTEGER NOT NULL, sessions INTEGER NOT NULL,
+          returned INTEGER NOT NULL, clicks INTEGER NOT NULL, PRIMARY KEY(day,uid)
+        );
+        CREATE INDEX IF NOT EXISTS demo_latest ON demo_activity(uid,day);
+        CREATE TABLE IF NOT EXISTS demo_clicks (
+          day INTEGER NOT NULL, action TEXT NOT NULL, hits INTEGER NOT NULL,
+          PRIMARY KEY(day,action)
+        );
         CREATE TABLE IF NOT EXISTS demo_visitors (uid INTEGER PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS timers (
           id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL,

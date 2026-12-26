@@ -17,10 +17,10 @@ from app import config
 from app.database import db
 from app.emoji import deliver, pack_link
 from app.keyboards.main_kb import keyboard
-from app.services import cards
+from app.services import audience, cards
 from app.services.progress import THEMES
 
-TTL = 1800
+TTL = audience.SESSION_SECONDS
 MAX_SESSIONS = 512
 COMMANDS = {
     "/start": "home",
@@ -99,13 +99,34 @@ def panel(state, action, now):
     elif action == "alerts":
         state.alerts = not state.alerts
         action = "settings"
-    elif key == "theme":
+    elif key in ("theme", "pick"):
         state.theme = arg
-        action = "style"
+        action = "welcome" if key == "pick" else "style"
 
     back = "home"
     active = sum(state.playing)
-    if action == "home":
+    if action == "welcome":
+        title = "Быстрый старт"
+        body = (
+            "Три учебных аккаунта. Пароль Steam не нужен.\n\n"
+            "🎨 Выберите тему и с чего начать. Можно сразу открыть панель."
+        )
+        if config.DEMO_ANALYTICS:
+            body += "\n\nСчитаем визиты и нажатия. Тема сохраняется на 30 дней."
+        if config.DEMO_VISIT_ALERTS:
+            body += "\nПри первом входе владелец видит имя, @username и Telegram ID."
+        themes = [
+            (("✓ " if k == state.theme else "") + ru, "pick:" + k)
+            for k, (_, ru, _) in THEMES.items()
+        ]
+        rows = [
+            themes[:2],
+            themes[2:],
+            [("🤖 Аккаунты", "accounts"), ("🎮 Игры", "games")],
+            [("⏱ Таймеры", "timers"), ("📊 Статистика", "stats")],
+            [("Пропустить → Главная", "home")],
+        ]
+    elif action == "home":
         title = "Моя ферма"
         body = (
             f"🟢 В игре {active} из 3  ·  ⏱ Таймеров {sum(bool(v) for v in state.timers)}\n\n"
@@ -127,11 +148,7 @@ def panel(state, action, now):
         ]
     elif action == "account":
         title = NAMES[i]
-        body = (
-            state.status(i)
-            + "\n"
-            + ("⏱ Таймер включён" if state.timers[i] else "⏱ Без таймера")
-        )
+        body = state.status(i) + "\n" + ("⏱ Таймер включён" if state.timers[i] else "⏱ Без таймера")
         rows = [
             [(("⏸ Пауза" if state.playing[i] else "▶️ Запустить"), "toggle")],
             [("🎮 Игры", "games"), ("⏱ Таймер", "timers")],
@@ -203,18 +220,18 @@ def panel(state, action, now):
         rows = [
             [("🔔 Оповещения · " + ("вкл" if state.alerts else "выкл"), "alerts")],
             [("🎨 Стиль", "style"), ("📖 Помощь", "help")],
-            [("🔄 Сбросить демо", "reset")],
+            [("🎛 Быстрый старт", "welcome"), ("🔄 Сбросить демо", "reset")],
         ]
     elif action == "help":
         title = "Как попробовать"
         body = (
             "Откройте «Аккаунты», выберите игру и таймер на минуту. Обновите экран, чтобы увидеть остановку.\n\n"
-            "Настройки демо сбрасываются после 30 минут бездействия или перезапуска. Доступа к настоящей ферме нет."
+            "Игры и таймеры демо сбрасываются после 30 минут бездействия или перезапуска. Доступа к настоящей ферме нет."
         )
         rows = [[("🤖 Выбрать аккаунт", "accounts")]]
     else:
         raise ValueError("Invalid demo action")
-    if action != "home":
+    if action not in ("home", "welcome"):
         rows.append([("⬅️ Назад", back), HOME] if back != "home" else [HOME])
     state.allowed = {"demo:" + target for row in rows for _, target in row}
     kb = keyboard(
@@ -278,11 +295,7 @@ def _render(bot, uid, state, action, now):
         try:
             sent = photo(cached or art)
         except ApiTelegramException as exc:
-            if (
-                not cached
-                or exc.error_code != 400
-                or "file" not in exc.description.lower()
-            ):
+            if not cached or exc.error_code != 400 or "file" not in exc.description.lower():
                 raise
             sent = photo(art)
         sizes = getattr(sent, "photo", None)
@@ -304,9 +317,7 @@ def notify_visit(bot, user):
     if not config.DEMO_VISIT_ALERTS or user.id in config.ADMIN_IDS:
         return
     name = " ".join(
-        filter(
-            None, (getattr(user, "first_name", None), getattr(user, "last_name", None))
-        )
+        filter(None, (getattr(user, "first_name", None), getattr(user, "last_name", None)))
     )
     name = escape(" ".join(name.split())[:150] or "Гость")
     username = getattr(user, "username", None)
@@ -358,6 +369,20 @@ def dispatch(bot, event, callback):
                 bot.answer_callback_query(event.id)
             action = action[5:]
         state = deepcopy(old) if old else Session()
+        guest = uid not in config.ADMIN_IDS
+        if guest and not old:
+            saved = None
+            if config.DEMO_ANALYTICS:
+                try:
+                    saved = audience.preference(uid)
+                except Exception as exc:
+                    logging.getLogger("asf_manager").warning(
+                        "Demo preference unavailable (%s)", type(exc).__name__
+                    )
+            if saved in THEMES:
+                state.theme = saved
+            elif action == "home":
+                action = "welcome"
         if action == "reset":
             state = Session(mid=state.mid)
             action = "home"
@@ -370,6 +395,13 @@ def dispatch(bot, event, callback):
             _sessions.move_to_end(uid)
             if len(_sessions) > MAX_SESSIONS:
                 _sessions.popitem(last=False)
+        if guest and config.DEMO_ANALYTICS:
+            try:
+                audience.record(uid, state.theme, event.data[5:] if callback else None)
+            except Exception as exc:
+                logging.getLogger("asf_manager").warning(
+                    "Demo counters unavailable (%s)", type(exc).__name__
+                )
         if not callback:
             try:
                 notify_visit(bot, event.from_user)
@@ -381,9 +413,7 @@ def dispatch(bot, event, callback):
             with suppress(Exception):
                 bot.delete_message(uid, old.mid)
     except Exception as exc:
-        logging.getLogger("asf_manager").warning(
-            "Demo panel failed (%s)", type(exc).__name__
-        )
+        logging.getLogger("asf_manager").warning("Demo panel failed (%s)", type(exc).__name__)
     finally:
         with _lock:
             _busy.discard(uid)

@@ -53,6 +53,10 @@ def handle_callbacks(bot, call):
         from app.handlers import profile
 
         return profile.route(bot, call)
+    if data.startswith("owner:"):
+        from app.handlers import owner
+
+        return owner.route(bot, call)
     if data.startswith("eco:"):
         from app.handlers import finance
 
@@ -154,7 +158,7 @@ def handle_callbacks(bot, call):
                 bot,
                 uid,
                 f"⚙️ <b>Настройки</b>\nВерсия · <code>{BUILD}</code>",
-                settings_keyboard(),
+                settings_keyboard(owner=config.PUBLIC_DEMO and uid == config.OWNER_ID),
                 banner="settings",
             )
         if data == "backups":

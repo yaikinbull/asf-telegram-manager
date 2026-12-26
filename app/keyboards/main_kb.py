@@ -48,8 +48,9 @@ def cancel_wizard_keyboard():
     return keyboard([("❌ Отмена", "cancel")], back="cancel")
 
 
-def settings_keyboard():
+def settings_keyboard(owner=False):
     return keyboard(
+        *([[("📊 Панель владельца", "owner:overview:7")]] if owner else []),
         [("🔔 Уведомления", "notifications"), ("📦 Бэкапы", "backups")],
         [("🎨 Отображение", "display"), ("ℹ️ О боте", "about")],
         [("Журнал", "tools:log"), ("Восстановление", "tools:recover")],

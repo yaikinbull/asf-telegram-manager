@@ -11,7 +11,7 @@ from app.database import db
 from app.handlers.access import admin_only
 from app.handlers.callbacks import handle_callbacks
 from app.handlers.start import handle_message
-from app.services import inventory, backups, recap
+from app.services import audience, inventory, backups, recap
 from app.services.logging_setup import setup_logging
 from app.services.monitor import monitor_asf, notify
 from app.services.releases import maintain
@@ -29,7 +29,15 @@ def maintenance(bot, stop, log):
     def send(uid, text):
         return notify(bot, uid, text)
 
+    cleaned_day = None
     while not stop.wait(60):
+        today = int(time.time() // 86400)
+        if today != cleaned_day:
+            try:
+                audience.prune()
+                cleaned_day = today
+            except Exception:
+                log.warning("Demo retention cleanup failed")
         try:
             backups.run_due(send)
         except Exception:
@@ -99,7 +107,14 @@ def main():
                 for uid in ADMIN_IDS:
                     try:
                         bot.set_my_commands(
-                            commands + [preview], scope=types.BotCommandScopeChat(uid)
+                            commands
+                            + [preview]
+                            + (
+                                [types.BotCommand("owner", "Панель владельца · демо")]
+                                if uid == ADMIN_IDS[0]
+                                else []
+                            ),
+                            scope=types.BotCommandScopeChat(uid),
                         )
                     except Exception:
                         log.warning("Private command registration failed")

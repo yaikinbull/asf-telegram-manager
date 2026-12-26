@@ -105,6 +105,10 @@ def test_profile_flow(store, monkeypatch):
     send("/start")
     assert current(1) == 21
     click("profile:setup:lang:en")
+    click("setup:themes")
+    assert "setup:theme:iris" in panel()[1]
+    click("setup:theme:iris")
+    assert "Iris" in panel()[1]["setup:themes"]
     assert "Set up PULSE" in panel()[0]
     click("profile:setup:zones")
     assert "profile:setup:tz:180" in panel()[1]

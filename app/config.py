@@ -61,6 +61,8 @@ PUBLIC_DEMO = (
     else _demo_mode in ("1", "true", "yes")
 )
 
+DEMO_ANALYTICS = os.getenv("PULSE_DEMO_ANALYTICS", "1").strip().lower() in ("1", "true", "yes")
+
 DEMO_VISIT_ALERTS = os.getenv(
     "PULSE_DEMO_VISIT_ALERTS", "1" if BOT_TOKEN.partition(":")[0] == "9247362493" else "0"
 ).strip().lower() in ("1", "true", "yes")
