@@ -2,7 +2,7 @@
 
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from app.database import economy
 from app.formatting import escaped
 from collections import Counter, OrderedDict
@@ -11,6 +11,7 @@ from threading import Lock, Thread, Event
 import requests
 
 from app.services.steam import steam_id
+from app.services.money import Money
 
 GAMES = {"730": "CS2", "570": "Dota 2", "440": "TF2", "753": "Steam"}
 _lock = Lock()
@@ -72,6 +73,7 @@ class Snapshot:
     items: Counter
     labels: dict
     complete: bool
+    cards: set = field(default_factory=set)
 
 
 def estimate(sid, app, snapshots=None, name=None):
@@ -96,8 +98,13 @@ def estimate(sid, app, snapshots=None, name=None):
         counts[key(asset)] += amount
     total = priced = 0
     labels = {}
+    cards = set()
     for item, count in counts.items():
         desc = descriptions.get(item, {})
+        if app == "753" and any(
+            tag.get("internal_name") == "item_class_2" for tag in desc.get("tags") or []
+        ):
+            cards.add(item)
         market = desc.get("market_hash_name")
         cents = price(app, market) if market and desc.get("marketable") == 1 else None
         labels[item] = (market or desc.get("name") or "Предмет " + item, cents)
@@ -109,15 +116,19 @@ def estimate(sid, app, snapshots=None, name=None):
         data.get("total_inventory_count", len(assets))
     )
     if snapshots is not None:
-        snapshots[sid] = (name, Snapshot(total, priced, missing, counts, labels, complete))
+        snapshots[sid] = (name, Snapshot(total, priced, missing, counts, labels, complete, cards))
     note = "" if complete else " · частично"
-    return f"${total / 100:.2f} · оценено {priced}, без цены {missing}{note}", total
+    return f"оценено {priced}, без цены {missing}{note}", total
 
 
-def digest(app, additions):
+def digest(app, additions, fmt=None):
     lines = [f"📦 <b>{GAMES[app]} · новые предметы</b> · +{sum(r[2] for r in additions)}"]
     for name, item, amount, cents in additions[:10]:
-        value = f"≈ ${amount * cents / 100:.2f}" if cents is not None else "без цены"
+        value = (
+            "без цены"
+            if cents is None
+            else "≈ " + (fmt(amount * cents) if fmt else f"${amount * cents / 100:.2f}")
+        )
         lines.append(f"{escaped(name, 48)} · {escaped(item, 100)} ×{amount} · {value}")
     if len(additions) > 10:
         lines.append(f"Ещё позиций: {len(additions) - 10}")
@@ -141,14 +152,14 @@ def _scan(uid, app, accounts, job=None, notify=None):
                     line, amount = estimate(sid, app, snapshots, name)
             except (TypeError, KeyError, ValueError, AttributeError):
                 line, amount = "ошибка данных Steam", 0
-            rows.append((name, line))
+            rows.append((name, line, amount if line.startswith("оценено") else None))
             total += amount
             with _lock:
                 _reports[uid] = (app, "Проверка", len(accounts), total, tuple(rows))
         if not _stop.is_set():
             added = economy.save(uid, app, len(accounts), snapshots, job)
             if added and notify:
-                notify(uid, digest(app, added))
+                notify(uid, digest(app, added, Money(uid)))
             if job and not any(record.complete for _, record in snapshots.values()) and notify:
                 notify(
                     uid,

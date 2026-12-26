@@ -1,4 +1,6 @@
 import html
+import time
+from threading import Lock
 
 import requests
 
@@ -46,8 +48,34 @@ def _request(method, url, timeout, **kwargs):
     return data
 
 
+_display_lock = Lock()
+_display = None
+_epoch = 0
+
+
+def display_bots(refresh=False):
+    """Short-lived read-only snapshot for navigation, never for command checks."""
+    global _display
+    with _display_lock:
+        if not refresh and _display and time.monotonic() < _display[0]:
+            return _display[1]
+        _display = None
+        epoch = _epoch
+    result = fetch_bots()
+    with _display_lock:
+        if epoch == _epoch:
+            _display = time.monotonic() + 3, result
+    return result
+
+
 def execute(cmd):
-    data = _request(requests.post, ASF_CMD_URL, 15, json={"Command": cmd})
+    global _display, _epoch
+    try:
+        data = _request(requests.post, ASF_CMD_URL, 15, json={"Command": cmd})
+    finally:
+        with _display_lock:
+            _display = None
+            _epoch += 1
     raw = data.get("Result") or data.get("Message")
     if not isinstance(raw, str):
         raise IPCError("Неожиданный формат ответа ASF.")

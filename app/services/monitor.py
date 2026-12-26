@@ -142,6 +142,8 @@ def expire_goals(bot, stop=None):
 
 
 def track_accounts(bot, states, result, settings):
+    alerts = {uid: [] for uid in settings}
+    alerts.setdefault(OWNER_ID, [])
     for name, info in result.items():
         connected = info.get("IsConnectedAndLoggedOn", False)
         cf = info.get("CardsFarmer") or {}
@@ -162,7 +164,7 @@ def track_accounts(bot, states, result, settings):
             db.event("connected" if connected else "disconnected", message, name)
             for uid, options in settings.items():
                 if options["notify_disconnect"]:
-                    notify(bot, uid, message)
+                    alerts[uid].append(message)
         if (previous[1] or previous[2] > 0) and not farming and cards == 0 and connected:
             message = (
                 "🎉 "
@@ -170,7 +172,23 @@ def track_accounts(bot, states, result, settings):
                 + " и перешёл в режим накрутки часов!"
             )
             db.event("farm_complete", message, name)
-            notify(bot, OWNER_ID, message)
+            alerts[OWNER_ID].append(message)
+    for uid, lines in alerts.items():
+        if not lines:
+            continue
+        if len(lines) == 1 and len(lines[0]) < 1900:
+            notify(bot, uid, lines[0])
+            continue
+        text = f"📊 <b>События фермы · {len(lines)}</b>"
+        shown = 0
+        for line in lines:
+            if len(text) + len(line) > 1800:
+                break
+            text += "\n" + line
+            shown += 1
+        if shown < len(lines):
+            text += f"\nЕщё событий · {len(lines) - shown}. Откройте статус аккаунтов."
+        notify(bot, uid, text)
 
 
 def monitor_asf(bot, stop):

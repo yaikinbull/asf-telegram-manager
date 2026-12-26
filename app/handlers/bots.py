@@ -14,8 +14,8 @@ from app.keyboards.bots_kb import (
 )
 from app.keyboards.main_kb import main_keyboard
 from app.keyboards.system_kb import sys_inline_keyboard
-from app.services.accounts import get_master_steamid
-from app.services.asf_api import IPCError, execute, send_asf_command
+from app.services.accounts import get_master_steamid, get_bot_names
+from app.services.asf_api import IPCError, execute, send_asf_command, display_bots
 from app.services.storage import changes, write_json
 
 
@@ -29,8 +29,11 @@ def power(bot, call):
     chat_id = call.message.chat.id
     data = call.data
     _, act, target_b = data.split("_", 2)
-    if act in ("start", "stop", "pause", "resume"):
-        db.audit(chat_id, f"Запрос {act} · {target_b[:64]}")
+    if act not in ("start", "stop", "pause", "resume") or (
+        target_b != "ASF" and target_b not in get_bot_names() and target_b not in display_bots()
+    ):
+        return bot.answer_callback_query(call.id, "Недопустимая команда или аккаунт.")
+    db.audit(chat_id, f"Запрос {act} · {target_b[:64]}")
     if target_b != "ASF":
         try:
             execute(f"{act} {target_b}")
@@ -58,6 +61,10 @@ def stealth(bot, call):
     chat_id, msg_id = call.message.chat.id, call.message.message_id
     data = call.data
     target_b, mode = data[3:].rsplit("_", 1)
+    if mode not in ("Invisible", "Online") or (
+        target_b != "ASF" and target_b not in get_bot_names() and target_b not in display_bots()
+    ):
+        return bot.answer_callback_query(call.id, "Недопустимый статус или аккаунт.")
     label = "Невидимка" if mode == "Invisible" else "В сети"
     bot.answer_callback_query(call.id, f"{target_b}: {label}"[:190])
     db.audit(chat_id, f"Запрос видимости · {target_b[:64]} · {label}")

@@ -23,7 +23,7 @@ from app.keyboards.main_kb import (
 from app.services import cards as banners
 from app.services import plans, steam
 from app.services.accounts import get_bot_names
-from app.services.asf_api import IPCError, fetch_bots, send_asf_command
+from app.services.asf_api import IPCError, display_bots as fetch_bots, send_asf_command
 from app.services.fleet import flags, occupied, idle_title, page_of, select, status
 from app.services.games import cover as game_cover
 
@@ -44,7 +44,7 @@ def show(bot, uid, mid=None, mode="status", page=0, query=None):
         query = _search.get((uid, mid), "")
     options = db.settings()[uid]
     try:
-        result = fetch_bots()
+        result = fetch_bots(refresh=mid is None or query == "")
     except IPCError as exc:
         if mode == "status":
             if mid is None:
@@ -272,7 +272,10 @@ def menu(bot, call, name, feedback=None):
     games = farmer.get("CurrentGamesFarming") or []
     idle = (info.get("BotConfig") or {}).get("GamesPlayedWhileIdle") or []
     playing = [str(game.get("GameName") or game.get("AppID", "")) for game in games]
-    titles = playing or [idle_title(x, lookup=i == 0) for i, x in enumerate(idle)]
+    titles = playing or [
+        steam.background(idle_title, (x, True), idle_title(x)) if i == 0 else idle_title(x)
+        for i, x in enumerate(idle)
+    ]
     cards = sum(g.get("CardsRemaining", 0) for g in farmer.get("GamesToFarm") or []) or farmer.get(
         "CardsRemaining", 0
     )
@@ -295,7 +298,9 @@ def menu(bot, call, name, feedback=None):
         else "🟢 В сети · Idle"
     )
     text = f"🤖 <b>{escaped(name, 180)}</b>\n{state}\n🎮 {escaped(', '.join(titles) or '—', 300)}\n🃏 Осталось карт: {escaped(cards, 12)}"
-    nick, level, avatar, actual, steam_app = steam.profile(info, name)
+    nick, level, avatar, actual, steam_app = steam.background(
+        steam.profile, (info, name), (str(info.get("Nickname") or name)[:100], None, None, "", "")
+    )
     game, aid = _card_game(info, active, actual, steam_app)
     sid = steam.steam_id(info)
     if sid:
@@ -321,6 +326,8 @@ def menu(bot, call, name, feedback=None):
             state.split(" ", 1)[1],
             game,
             online,
-            cover=game_cover(aid) if aid and banners.Image is not None else None,
+            cover=steam.background(game_cover, (aid,), None)
+            if aid and banners.Image is not None
+            else None,
         ),
     )

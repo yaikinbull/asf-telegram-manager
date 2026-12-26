@@ -1,4 +1,5 @@
 """Stage immutable releases and switch only the Telegram systemd service."""
+
 from pathlib import Path
 import shutil
 import subprocess
@@ -32,6 +33,8 @@ def stage(release, sha):
     run(APP / "venv/bin/python", "-m", "venv", release / "venv")
     python = release / "venv/bin/python"
     run(python, "-m", "pip", "install", "-r", "requirements.txt", cwd=code)
+    run(python, "-m", "pip", "check", cwd=code)
+    run("timeout", "60", python, "-m", "app.preflight", cwd=code)
     run(python, "-m", "compileall", "-q", ".", cwd=code)
     run(python, "-c", "import main, app.main; assert main.main is app.main.main", cwd=code)
     (release / "revision").write_text(sha)
@@ -77,8 +80,10 @@ def main():
     except BaseException:
         shutil.rmtree(release)
         raise
-    override = (marker + "[Service]\nExecStart=\n"
-                f"ExecStart={release}/venv/bin/python {release}/code/main.py\n")
+    override = (
+        marker + "[Service]\nExecStart=\n"
+        f"ExecStart={release}/venv/bin/python {release}/code/main.py\n"
+    )
     # Keep the original installation and the preceding release intact.
     (ROOT / "previous.conf").write_text(previous or "")
     try:

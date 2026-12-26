@@ -8,7 +8,8 @@ from app.services.banner_fx import MODES
 from app.database import db
 from app.formatting import escaped
 from app.handlers import bots, dashboard, fleet, games, planner, system
-from app.handlers.common import current, remember, render
+from app.handlers.common import current, remember, render, slow_until
+from time import monotonic
 from app.handlers.confirmation import STALE, resolve
 from app.handlers.start import handle_message
 from app.handlers.state import TARGET_BOT, USER_WIZARD
@@ -43,6 +44,14 @@ def handle_callbacks(bot, call):
         call.message = copy(call.message)
         call.message.message_id = mid
     USER_WIZARD.pop(uid, None)
+    if data in ("security", "security_alerts", "lock", "unlock"):
+        from app.handlers import security
+
+        return security.route(bot, call)
+    if data.startswith("eco:"):
+        from app.handlers import finance
+
+        return finance.route(bot, call)
     if data.startswith("ops:"):
         from app.handlers import maintenance
 
@@ -105,6 +114,7 @@ def handle_callbacks(bot, call):
                 conn.execute(
                     "UPDATE settings SET fx_dense=? WHERE chat_id=?", (int(effect == "dense"), uid)
                 )
+        slow_until.pop(uid, None)
         db.audit(uid, "Эффект баннера · " + effect)
         data = "display"
     display_actions = {
@@ -167,6 +177,8 @@ def handle_callbacks(bot, call):
                 "компактный вид" if compact else "подробный вид"
             )
             description += "\n\nЭффект баннера · " + MODES[options["banner_fx"]]
+            if slow_until.get(uid, 0) > monotonic():
+                description += "\nМедленная загрузка · пауза анимации до 5 минут."
             rows.append(
                 [
                     (("✓ " if key == options["banner_fx"] else "") + label, "fx:" + key)

@@ -7,7 +7,7 @@ from app.database import db, economy
 from app.handlers.common import render
 from app.handlers.confirmation import ask, STALE
 from app.keyboards.main_kb import keyboard
-from app.services import backups, diagnostics, inventory
+from app.services import backups, diagnostics, inventory, cards, money
 
 
 def backup_menu(bot, uid):
@@ -51,17 +51,16 @@ def watch_menu(bot, uid, app=None):
         rows.append([(f"{h} ч", f"ops:watch:{app}:{h}") for h in (6, 12, 24)])
     if job:
         rows.append([("Выключить", "ops:watch:off")])
-    return render(bot, uid, title, keyboard(*rows, back="tools:market"), banner="status")
+    return render(bot, uid, title, keyboard(*rows, back="tools:market"), banner="accounts")
 
 
 def values(bot, uid, app, days):
+    fmt = money.Money(uid)
     rows = economy.history(uid, app, days)
     lines = [f"📈 <b>{inventory.GAMES[app]} · {days} дн.</b>"]
     if rows:
         recent, first = rows[0], rows[-1]
-        lines.append(
-            f"Оценено · ${recent['cents'] / 100:.2f} USD · без цены {recent['missing']} шт."
-        )
+        lines.append(f"Оценено · {fmt(recent['cents'])} · без цены {recent['missing']} шт.")
         if len(rows) > 1:
             if (
                 recent["coverage"]
@@ -69,14 +68,14 @@ def values(bot, uid, app, days):
                 and not (first["missing"] or recent["missing"])
             ):
                 lines.append(
-                    f"Изменение между замерами · {(recent['cents'] - first['cents']) / 100:+.2f} USD"
+                    f"Изменение между замерами · {(recent['cents'] - first['cents']) * fmt.rate / 100:+.2f} {fmt.code}"
                 )
             else:
                 lines.append("Изменение скрыто · разные аккаунты или неполные данные.")
         lines.append("\nПоследние замеры · полных инвентарей")
         for r in rows[:8]:
             stamp = time.strftime("%d.%m %H:%M", time.localtime(r["created"]))
-            lines.append(f"{stamp} · ${r['cents'] / 100:.2f} · {r['scanned']}/{r['accounts']}")
+            lines.append(f"{stamp} · {fmt(r['cents'])} · {r['scanned']}/{r['accounts']}")
     else:
         lines.append("Нет замеров. Запустите проверку или включите мониторинг предметов.")
     keys = [
@@ -86,7 +85,7 @@ def values(bot, uid, app, days):
     return render(
         bot,
         uid,
-        "\n".join(lines),
+        "\n".join(lines + [fmt.note]),
         keyboard(
             keys[:2],
             keys[2:],
@@ -94,10 +93,12 @@ def values(bot, uid, app, days):
                 (("✓ " if v == days else "") + f"{v} дн.", f"ops:values:{app}:{v}")
                 for v in (1, 7, 30)
             ],
+            [("⭐ Топ цен", "eco:" + app), ("📊 Экономика", "eco:home")],
             [("Проверить сейчас", "tools:scan:" + app)],
             back="tools:market",
         ),
-        banner="status",
+        banner="stats",
+        cover=cards.valuation(rows, inventory.GAMES[app], fmt),
     )
 
 

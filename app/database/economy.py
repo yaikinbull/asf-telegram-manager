@@ -39,6 +39,8 @@ def configure(uid, app, hours):
 def due():
     now = int(time.time())
     with db.connection() as conn:
+        conn.execute("DELETE FROM inventory_income WHERE created < ?", (now - 30 * DAY,))
+        conn.execute("DELETE FROM market_items WHERE updated < ?", (now - 30 * DAY,))
         conn.execute("DELETE FROM inventory_history WHERE created < ?", (now - 30 * DAY,))
         conn.execute("DELETE FROM inventory_baseline WHERE updated < ?", (now - 30 * DAY,))
         for row in conn.execute(
@@ -65,6 +67,9 @@ def save(uid, app, count, snapshots, job=None):
     additions = []
     total = priced = missing = 0
     complete = []
+    amounts = Counter()
+    prices = {}
+    cards = card_cents = 0
     with db.connection() as conn:
         conn.execute("BEGIN IMMEDIATE")
         if (
@@ -82,6 +87,11 @@ def save(uid, app, count, snapshots, job=None):
             priced += record.priced
             missing += record.missing
             complete.append(sid)
+            for key, amount in record.items.items():
+                label, value = record.labels[key]
+                if value is not None:
+                    amounts[label] += amount
+                    prices[label] = value
             if job:
                 old = conn.execute(
                     "SELECT items FROM inventory_baseline WHERE watch=? AND sid=?", (job["id"], sid)
@@ -90,11 +100,40 @@ def save(uid, app, count, snapshots, job=None):
                     for key, amount in (record.items - Counter(json.loads(old[0]))).items():
                         label, value = record.labels[key]
                         additions.append((name, label, amount, value))
+                        if key in record.cards:
+                            cards += amount
+                            card_cents += amount * (value or 0)
                 conn.execute(
                     "INSERT OR REPLACE INTO inventory_baseline VALUES(?,?,?,?)",
                     (job["id"], sid, json.dumps(record.items), now),
                 )
+        if additions:
+            conn.execute(
+                "INSERT INTO inventory_income VALUES(?,?,?,?,?,?,?)",
+                (
+                    uid,
+                    now,
+                    sum(x[2] for x in additions),
+                    sum(x[2] * (x[3] or 0) for x in additions),
+                    cards,
+                    card_cents,
+                    sum(x[2] for x in additions if x[3] is None),
+                ),
+            )
         if complete:
+            previous = dict(
+                conn.execute(
+                    "SELECT name,price FROM market_items WHERE uid=? AND app=?", (uid, app)
+                )
+            )
+            conn.execute("DELETE FROM market_items WHERE uid=? AND app=?", (uid, app))
+            conn.executemany(
+                "INSERT INTO market_items VALUES(?,?,?,?,?,?,?)",
+                (
+                    (uid, app, label, n, prices[label], previous.get(label), now)
+                    for label, n in amounts.items()
+                ),
+            )
             coverage = (
                 sha256(",".join(sorted(complete)).encode()).hexdigest()
                 if len(complete) == count
@@ -115,3 +154,40 @@ def history(uid, app, days):
             ORDER BY created DESC,id DESC""",
             (uid, app, int(time.time()) - days * DAY),
         ).fetchall()
+
+
+def preferences(uid):
+    with db.connection() as conn:
+        return conn.execute(
+            "SELECT currency,rent FROM economy_preferences WHERE uid=?", (uid,)
+        ).fetchone() or ("USD", 0)
+
+
+def preference(uid, *, currency=None, rent=None):
+    if currency is not None and currency not in ("USD", "RUB", "EUR"):
+        raise ValueError
+    with db.connection() as conn:
+        conn.execute("INSERT OR IGNORE INTO economy_preferences(uid) VALUES(?)", (uid,))
+        conn.execute(
+            "UPDATE economy_preferences SET currency=coalesce(?,currency),rent=coalesce(?,rent) WHERE uid=?",
+            (currency, rent, uid),
+        )
+
+
+def leaders(uid, app, query=""):
+    with db.connection() as conn:
+        return conn.execute(
+            """SELECT * FROM market_items WHERE uid=? AND app=? AND instr(lower(name),lower(?))>0
+                ORDER BY price DESC,name LIMIT 10""",
+            (uid, app, query),
+        ).fetchall()
+
+
+def income(uid):
+    with db.connection() as conn:
+        return conn.execute(
+            """SELECT coalesce(sum(amount),0),coalesce(sum(cents),0),
+            coalesce(sum(cards),0),coalesce(sum(card_cents),0),coalesce(sum(missing),0)
+            FROM inventory_income WHERE uid=? AND created>=?""",
+            (uid, time.time() - 30 * DAY),
+        ).fetchone()

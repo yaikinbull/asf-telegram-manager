@@ -165,3 +165,50 @@ def account(nick, level, avatar, status, game, online, *, cover=None):
         return _jpeg(im, "account")
     except (OSError, ValueError, RuntimeError):
         return None
+
+
+def valuation(rows, game, money):
+    """Plot only comparable snapshots, with timestamps on a linear scale."""
+    if Image is None or len(rows) < 2 or not rows[0]["coverage"]:
+        return None
+    samples = [
+        r for r in reversed(rows) if r["coverage"] == rows[0]["coverage"] and not r["missing"]
+    ]
+    if len(samples) < 2 or samples[0]["created"] == samples[-1]["created"] or rows[0]["missing"]:
+        return None
+    try:
+        canvas = Image.new("RGB", SIZE, INK)
+        d = _header(canvas, "СТОИМОСТЬ  /  " + game)
+        first, last = samples[0], samples[-1]
+        low = min(r["cents"] for r in samples)
+        high = max(r["cents"] for r in samples)
+        _text(d, 40, 135, money(last["cents"]), 46, LIME, 510)
+        _text(d, 920, 135, str(len(samples)) + " замеров", 24, MUTED, 300, "rm")
+        for y in (190, 260, 330):
+            d.line((40, y, 730, y), RULE, 2)
+        for y, v in ((190, high), (330, low)):
+            _text(d, 920, y, money(v), 21, MUTED, 180, "rm")
+        points = [
+            (
+                40 + 690 * (r["created"] - first["created"]) / (last["created"] - first["created"]),
+                330 - 140 * (r["cents"] - low) / (high - low) if high > low else 260,
+            )
+            for r in samples
+        ]
+        d.line(points, LIME, 5, joint="curve")
+        for x, y in points if len(points) < 25 else points[-1:]:
+            d.ellipse((x - 6, y - 6, x + 6, y + 6), fill=WHITE)
+        for x, row, anchor in ((40, first, "lm"), (730, last, "rm")):
+            _text(
+                d,
+                x,
+                380,
+                time.strftime("%d.%m %H:%M", time.localtime(row["created"])),
+                21,
+                MUTED,
+                220,
+                anchor,
+            )
+        return _jpeg(canvas, "economy")
+    except (OSError, ValueError):
+        return None

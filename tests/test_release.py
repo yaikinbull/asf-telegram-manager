@@ -558,6 +558,7 @@ def test_reuse_animation(isolated, monkeypatch):
 
     bot = Mock()
     bot.send_animation.return_value.message_id = 18
+    bot.token = "123:test"
     bot.send_animation.return_value.animation.file_id = "first"
     with isolated.connection() as conn:
         conn.execute("UPDATE settings SET banner_fx='snow' WHERE chat_id=1")

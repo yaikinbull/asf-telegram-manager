@@ -56,3 +56,11 @@ PULSE_EMOJI = (
 STEAM_WEB_API_KEY = os.getenv("STEAM_WEB_API_KEY", "").strip()
 
 BACKUP_PUBLIC_KEY = os.getenv("BACKUP_PUBLIC_KEY", "").strip()
+
+# These IDs only restrict existing administrators. They never grant access.
+VIEWER_IDS = frozenset(
+    uid
+    for uid in ADMIN_IDS[1:]
+    if uid != OWNER_ID and str(uid) in {s.strip() for s in os.getenv("VIEWER_IDS", "").split(",")}
+)
+PANEL_PIN_HASH = os.getenv("PANEL_PIN_HASH", "").strip()

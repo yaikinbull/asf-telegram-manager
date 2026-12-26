@@ -1,5 +1,7 @@
 """Optional Steam data. Never forward the Web API key to the avatar CDN."""
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import BoundedSemaphore
 import json
 import re
 import time
@@ -101,3 +103,25 @@ def profile(info, name):
         str(player.get("gameextrainfo") or "")[:100],
         str(player.get("gameid") or ""),
     )
+
+
+# Bounded background requests populate existing LRU caches even after the UI timeout.
+
+
+_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="steam")
+_slots = BoundedSemaphore(4)
+
+
+def background(fn, args, fallback):
+    if not _slots.acquire(blocking=False):
+        return fallback
+    try:
+        future = _pool.submit(fn, *args)
+    except RuntimeError:
+        _slots.release()
+        return fallback
+    future.add_done_callback(lambda _: _slots.release())
+    try:
+        return future.result(timeout=0.18)
+    except Exception:
+        return fallback

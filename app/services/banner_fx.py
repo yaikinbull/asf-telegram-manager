@@ -1,6 +1,10 @@
 """Looping particle layers for Telegram animations, using a single shared palette."""
 
 import math
+import sqlite3
+import time
+from contextlib import suppress
+from app.database import db
 import random
 from functools import lru_cache
 from hashlib import sha256
@@ -123,40 +127,70 @@ def animate(source, mode, dense):
         _slot.release()
 
 
-class _Upload:
-    """Only keep Telegram's reusable identifier, never the source or caption."""
+class MenuMedia:
+    """Persist only reusable Telegram file IDs, scoped to a bot and exact rendering."""
 
-    file_id = None
-
-
-@lru_cache(maxsize=128)
-def _upload(bot, digest, mode, dense):
-    return _Upload()
-
-
-class MenuAnimation:
-    def __init__(self, bot, source, mode, dense):
+    def __init__(self, bot, source, mode="photo", dense=0):
+        self.source = source
         self.media = None
         self.cached = False
-        if mode not in ("snow", "sparks"):
+        self.options = (mode, dense)
+        self.key = None
+        if mode not in ("photo", "snow", "sparks") or not source:
             return
         try:
             self.data = source if isinstance(source, bytes) else source.read_bytes()
         except OSError:
             return
-        self.options = mode, dense
-        self.upload = _upload(bot, sha256(self.data).digest(), mode, dense)
-        self.media = self.upload.file_id
-        self.cached = bool(self.media)
-        if not self.cached:
-            self.media = animate(self.data, *self.options)
+        token = getattr(bot, "token", None)
+        owner = token.partition(":")[0] if isinstance(token, str) else None
+        if owner and owner.isdecimal():
+            self.key = f"v1:{owner}:{mode}:{int(dense)}:{sha256(self.data).hexdigest()}"
+            with suppress(sqlite3.Error), db.connection() as conn:
+                row = conn.execute(
+                    "SELECT file_id FROM media_cache WHERE cache_key=?", (self.key,)
+                ).fetchone()
+                if row:
+                    self.media = row[0]
+                    self.cached = True
+                    return
+        self.build()
+
+    def build(self):
+        self.media = (
+            self.source if self.options[0] == "photo" else animate(self.data, *self.options)
+        )
 
     def refresh(self):
-        self.upload.file_id = None
+        if self.key:
+            with suppress(sqlite3.Error), db.connection() as conn:
+                conn.execute(
+                    "DELETE FROM media_cache WHERE cache_key=? AND file_id=?",
+                    (self.key, self.media),
+                )
         self.cached = False
-        self.media = animate(self.data, *self.options)
+        self.build()
 
     def remember(self, message):
-        file_id = getattr(getattr(message, "animation", None), "file_id", None)
-        if isinstance(file_id, str) and file_id:
-            self.upload.file_id = file_id
+        if not self.key or self.cached:
+            return
+        photos = getattr(message, "photo", None)
+        media = (
+            photos[-1]
+            if self.options[0] == "photo" and isinstance(photos, (list, tuple)) and photos
+            else getattr(message, "animation", None)
+        )
+        ident = getattr(media, "file_id", None)
+        if isinstance(ident, str) and ident:
+            with suppress(sqlite3.Error), db.connection() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO media_cache VALUES(?,?,?)",
+                    (self.key, ident, time.time_ns()),
+                )
+                conn.execute(
+                    "DELETE FROM media_cache WHERE cache_key IN (SELECT cache_key FROM media_cache ORDER BY created DESC LIMIT -1 OFFSET 256)"
+                )
+
+
+class MenuAnimation(MenuMedia):
+    pass

@@ -89,6 +89,22 @@ def initialize():
           priced INTEGER NOT NULL, missing INTEGER NOT NULL, coverage TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS inventory_recent ON inventory_history(uid,app,created);
+        CREATE TABLE IF NOT EXISTS economy_preferences (
+          uid INTEGER PRIMARY KEY, currency TEXT NOT NULL DEFAULT 'USD', rent INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS market_items (
+          uid INTEGER NOT NULL, app TEXT NOT NULL, name TEXT NOT NULL, amount INTEGER NOT NULL,
+          price INTEGER NOT NULL, prior INTEGER, updated INTEGER NOT NULL,
+          PRIMARY KEY(uid,app,name)
+        );
+        CREATE TABLE IF NOT EXISTS inventory_income (
+          uid INTEGER NOT NULL, created INTEGER NOT NULL, amount INTEGER NOT NULL,
+          cents INTEGER NOT NULL, cards INTEGER NOT NULL, card_cents INTEGER NOT NULL, missing INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS income_period ON inventory_income(uid,created);
+        CREATE TABLE IF NOT EXISTS media_cache (
+          cache_key TEXT PRIMARY KEY, file_id TEXT NOT NULL, created INTEGER NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
         conn.execute("BEGIN IMMEDIATE")

@@ -6,7 +6,7 @@ import re
 import time
 from datetime import datetime
 
-from app.config import ADMIN_IDS, OWNER_ID
+from app.config import ADMIN_IDS, OWNER_ID, VIEWER_IDS
 from app.database import db
 from app.formatting import escaped
 from app.services.asf_api import IPCError, Rejected, execute, fetch_bots
@@ -142,7 +142,7 @@ def _tick(row, info, now):
     previous = row["observed"]
     if not schedule and state == "running" and ready and previous and 0 <= now - previous <= 150:
         elapsed += now - previous
-    if state == "cancel" or row["chat_id"] not in ADMIN_IDS:
+    if state == "cancel" or row["chat_id"] not in ADMIN_IDS or row["chat_id"] in VIEWER_IDS:
         cancel(row["id"])
         return "План отменён · " + title
     desired = (

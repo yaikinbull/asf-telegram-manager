@@ -41,6 +41,7 @@ prepare_release() {
         venv/bin/python -m pip check
         venv/bin/python -m compileall -q -x '/venv/' .
         venv/bin/python -c 'import main, app.main; assert main.main is app.main.main'
+        timeout 60 venv/bin/python -m app.preflight
     )
 }
 

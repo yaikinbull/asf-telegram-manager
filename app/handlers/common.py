@@ -1,5 +1,6 @@
 """One interactive message per private chat. Background notifications stay independent."""
 
+from time import monotonic
 from contextlib import nullcontext, suppress
 from io import BytesIO
 from pathlib import Path
@@ -16,6 +17,7 @@ from app.handlers.state import USER_WIZARD, move_panel
 from app.keyboards.main_kb import cancel_wizard_keyboard, keyboard
 
 _expiry = {}
+slow_until = {}
 
 
 def current(uid):
@@ -62,7 +64,7 @@ def _save_panel(uid, mid, header):
 
 
 def _photo(path):
-    if isinstance(path, banner_fx.MenuAnimation):
+    if isinstance(path, banner_fx.MenuMedia):
         if path.cached:
             return nullcontext(path.media)
         path = path.media
@@ -86,7 +88,7 @@ def _edit(bot, uid, mid, path, text, markup):
                 result = bot.edit_message_media(
                     media=media, chat_id=uid, message_id=mid, reply_markup=markup
                 )
-                if isinstance(path, banner_fx.MenuAnimation):
+                if isinstance(path, banner_fx.MenuMedia):
                     path.remember(result)
         else:
             bot.edit_message_text(text=text, chat_id=uid, message_id=mid, reply_markup=markup)
@@ -122,21 +124,36 @@ def render(bot, uid, text, reply_markup=None, *, replace=False, banner="home", c
         options = conn.execute(
             "SELECT banner_fx,fx_dense FROM settings WHERE chat_id=?", (uid,)
         ).fetchone()
-    animation = banner_fx.MenuAnimation(bot, path, *options) if options else None
+    started = monotonic()
+    animation = (
+        banner_fx.MenuAnimation(bot, path, *options)
+        if options and slow_until.get(uid, 0) <= started
+        else None
+    )
 
     def send(body, markup):
         args = bot, uid, mid, old_header, body, markup, replace, banner, split
         try:
             while animation and animation.media:
                 try:
-                    return _render(*args, animation)
+                    result = _render(*args, animation)
+                    if monotonic() - started > 2.5:
+                        slow_until[uid] = monotonic() + 300
+                    return result
                 except ApiTelegramException as exc:
                     if exc.error_code != 400:
                         raise
                     if not animation.cached:
                         break
                     animation.refresh()
-            return _render(*args, cover)
+            photo = banner_fx.MenuMedia(bot, path)
+            try:
+                return _render(*args, photo if photo.media else cover)
+            except ApiTelegramException as exc:
+                if not photo.cached or exc.error_code != 400:
+                    raise
+                photo.refresh()
+                return _render(*args, photo)
         except ApiTelegramException as exc:
             if (
                 not cover
@@ -157,7 +174,7 @@ def _render(bot, uid, mid, old_header, text, reply_markup, replace, banner, spli
     path = ASSETS / (banner + ".jpg")
     if not path.is_file():
         path = None
-    if cover and (not split or isinstance(cover, banner_fx.MenuAnimation)):
+    if cover and (not split or isinstance(cover, banner_fx.MenuMedia)):
         path = cover
     if mid and not replace:
         if split and old_header and path:
@@ -196,7 +213,7 @@ def _render(bot, uid, mid, old_header, text, reply_markup, replace, banner, spli
                     parse_mode="HTML",
                     reply_markup=reply_markup,
                 )
-            if isinstance(path, banner_fx.MenuAnimation):
+            if isinstance(path, banner_fx.MenuMedia):
                 path.remember(result)
     if split or not path:
         try:

@@ -12,7 +12,7 @@ from app.handlers.confirmation import ask, STALE
 from app.handlers.planner import _page, overview
 from app.handlers.state import TARGET_BOT, USER_WIZARD
 from app.keyboards.main_kb import keyboard
-from app.services import inventory, plans, recovery
+from app.services import inventory, plans, recovery, money
 from app.services.asf_api import execute, fetch_bots, IPCError
 
 
@@ -31,7 +31,7 @@ def groups(bot, uid, page=0):
         uid,
         "👥 <b>Мои группы</b>\nГруппы видны только вам. Действия влияют на общие аккаунты ASF.",
         keyboard(*keys, *nav, [("➕ Создать группу", "tools:new")], back="view_status"),
-        banner="status",
+        banner="accounts",
     )
 
 
@@ -57,12 +57,18 @@ def report(bot, uid, page):
     if not result:
         return market(bot, uid)
     app, status, count, cents, rows = result
+    fmt = money.Money(uid)
     items, nav = _page(rows, page, "tools:report", 7)
     lines = [
         f"📦 <b>{inventory.GAMES[app]}</b> · {status} {len(rows)}/{count}",
-        f"Оценённая часть ≈ ${cents / 100:.2f} USD · до комиссии",
+        f"Оценённая часть ≈ {fmt(cents)} · до комиссии",
     ]
-    lines.extend(f"{escaped(name, 40)} · {value}" for name, value in items)
+    if fmt.note:
+        lines.append(fmt.note)
+    for name, value, amount in items:
+        if amount is not None:
+            value = fmt(amount) + " · " + value
+        lines.append(f"{escaped(name, 40)} · {value}")
     if status == "Проверка":
         nav.append([("Остановить проверку", "tools:cancel")])
     return render(
@@ -75,7 +81,7 @@ def report(bot, uid, page):
             [("📈 История стоимости", f"ops:values:{app}:7")],
             back="tools:market",
         ),
-        banner="status",
+        banner="accounts",
     )
 
 
@@ -88,11 +94,12 @@ def market(bot, uid):
         keyboard(
             keys[:2],
             keys[2:],
+            [("📊 Экономика", "eco:home")],
             [("📈 Стоимость", "ops:values:730:7"), ("🔔 Предметы", "ops:watch")],
             *([[("Последний отчёт", "tools:report:0")]] if inventory.report(uid) else []),
             back="view_status",
         ),
-        banner="status",
+        banner="accounts",
     )
 
 

@@ -1,4 +1,6 @@
 import logging
+from contextlib import suppress
+from app.handlers import security
 from app.config import ADMIN_IDS
 from app.handlers.common import remove, render
 from app.handlers.confirmation import invalidate
@@ -11,11 +13,15 @@ def admin_only(bot, handler, *, callback=False):
         user = getattr(event, "from_user", None)
         uid = getattr(user, "id", None)
         message = event.message if callback else event
-        try:
-            if uid not in ADMIN_IDS or not message or message.chat.id != uid:
-                if callback:
+        if uid not in ADMIN_IDS or not message or message.chat.id != uid:
+            if callback:
+                with suppress(Exception):
                     bot.answer_callback_query(event.id, "Доступ запрещён")
-                return
+            if type(uid) is int:
+                with suppress(Exception):
+                    security.alert(bot, uid, "Доступ отклонён")
+            return
+        try:
             lock = ADMIN_LOCKS[uid]
             if not lock.acquire(blocking=not callback):
                 bot.answer_callback_query(event.id, "Дождитесь завершения операции.")
@@ -25,6 +31,7 @@ def admin_only(bot, handler, *, callback=False):
                     invalidate(uid)
                 cleanup = not callback and (
                     uid in USER_WIZARD
+                    or uid in security._keypads
                     or event.text.startswith("/")
                     or event.text
                     in (
@@ -38,7 +45,8 @@ def admin_only(bot, handler, *, callback=False):
                 )
                 if cleanup:
                     remove(bot, uid, event.message_id)
-                handler(bot, event)
+                if security.allow(bot, uid, event, callback):
+                    handler(bot, event)
             finally:
                 lock.release()
         except Exception as exc:
