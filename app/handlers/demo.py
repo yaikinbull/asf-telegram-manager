@@ -5,13 +5,16 @@ from collections import OrderedDict
 from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, field
+from functools import lru_cache
+from html import escape
 from threading import Lock
 from time import monotonic
-from functools import lru_cache
 
 from telebot.apihelper import ApiTelegramException
 from telebot.types import InputMediaPhoto
 
+from app import config
+from app.database import db
 from app.emoji import deliver, pack_link
 from app.keyboards.main_kb import keyboard
 from app.services import cards
@@ -124,7 +127,11 @@ def panel(state, action, now):
         ]
     elif action == "account":
         title = NAMES[i]
-        body = state.status(i) + "\n" + ("⏱ Таймер включён" if state.timers[i] else "⏱ Без таймера")
+        body = (
+            state.status(i)
+            + "\n"
+            + ("⏱ Таймер включён" if state.timers[i] else "⏱ Без таймера")
+        )
         rows = [
             [(("⏸ Пауза" if state.playing[i] else "▶️ Запустить"), "toggle")],
             [("🎮 Игры", "games"), ("⏱ Таймер", "timers")],
@@ -211,7 +218,8 @@ def panel(state, action, now):
         rows.append([("⬅️ Назад", back), HOME] if back != "home" else [HOME])
     state.allowed = {"demo:" + target for row in rows for _, target in row}
     kb = keyboard(
-        *[[(label, "demo:" + target) for label, target in row] for row in rows], back=None
+        *[[(label, "demo:" + target) for label, target in row] for row in rows],
+        back=None,
     )
     # Only public constants and simulated state can participate in the media cache.
     details = ()
@@ -270,7 +278,11 @@ def _render(bot, uid, state, action, now):
         try:
             sent = photo(cached or art)
         except ApiTelegramException as exc:
-            if not cached or exc.error_code != 400 or "file" not in exc.description.lower():
+            if (
+                not cached
+                or exc.error_code != 400
+                or "file" not in exc.description.lower()
+            ):
                 raise
             sent = photo(art)
         sizes = getattr(sent, "photo", None)
@@ -286,6 +298,32 @@ def _render(bot, uid, state, action, now):
         raise
     if not state.mid:
         state.mid = sent.message_id
+
+
+def notify_visit(bot, user):
+    if not config.DEMO_VISIT_ALERTS or user.id in config.ADMIN_IDS:
+        return
+    name = " ".join(
+        filter(
+            None, (getattr(user, "first_name", None), getattr(user, "last_name", None))
+        )
+    )
+    name = escape(" ".join(name.split())[:150] or "Гость")
+    username = getattr(user, "username", None)
+    handle = f" · @{escape(username)}" if username else ""
+    if not db.claim_demo_visit(user.id):
+        return
+    try:
+        bot.send_message(
+            config.OWNER_ID,
+            f"👤 <b>Новый гость PULSE</b>\n{name}{handle} открыл демо.\n"
+            f"Telegram ID: <code>{user.id}</code>",
+            parse_mode="HTML",
+            disable_web_page_preview=True,
+        )
+    except Exception:
+        db.release_demo_visit(user.id)
+        raise
 
 
 def dispatch(bot, event, callback):
@@ -332,11 +370,20 @@ def dispatch(bot, event, callback):
             _sessions.move_to_end(uid)
             if len(_sessions) > MAX_SESSIONS:
                 _sessions.popitem(last=False)
+        if not callback:
+            try:
+                notify_visit(bot, event.from_user)
+            except Exception as exc:
+                logging.getLogger("asf_manager").warning(
+                    "Demo visit alert failed (%s)", type(exc).__name__
+                )
         if old and old.mid != state.mid:
             with suppress(Exception):
                 bot.delete_message(uid, old.mid)
     except Exception as exc:
-        logging.getLogger("asf_manager").warning("Demo panel failed (%s)", type(exc).__name__)
+        logging.getLogger("asf_manager").warning(
+            "Demo panel failed (%s)", type(exc).__name__
+        )
     finally:
         with _lock:
             _busy.discard(uid)

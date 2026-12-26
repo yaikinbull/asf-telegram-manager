@@ -19,10 +19,23 @@ def connection():
             yield conn
 
 
+def claim_demo_visit(uid):
+    with connection() as conn:
+        return conn.execute(
+            "INSERT OR IGNORE INTO demo_visitors(uid) VALUES (?)", (uid,)
+        ).rowcount == 1
+
+
+def release_demo_visit(uid):
+    with connection() as conn:
+        conn.execute("DELETE FROM demo_visitors WHERE uid=?", (uid,))
+
+
 def initialize():
     DB_PATH.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with connection() as conn:
         conn.executescript("""
+        CREATE TABLE IF NOT EXISTS demo_visitors (uid INTEGER PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS timers (
           id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL,
           bot_name TEXT NOT NULL, action TEXT NOT NULL, execute_at REAL NOT NULL,

@@ -61,6 +61,10 @@ PUBLIC_DEMO = (
     else _demo_mode in ("1", "true", "yes")
 )
 
+DEMO_VISIT_ALERTS = os.getenv(
+    "PULSE_DEMO_VISIT_ALERTS", "1" if BOT_TOKEN.partition(":")[0] == "9247362493" else "0"
+).strip().lower() in ("1", "true", "yes")
+
 STEAM_WEB_API_KEY = os.getenv("STEAM_WEB_API_KEY", "").strip()
 
 BACKUP_PUBLIC_KEY = os.getenv("BACKUP_PUBLIC_KEY", "").strip()

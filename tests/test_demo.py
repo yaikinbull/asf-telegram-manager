@@ -27,6 +27,8 @@ def guest(tmp_path, monkeypatch):
     monkeypatch.setattr(demo, "monotonic", clock)
     trap = Mock(side_effect=AssertionError("Real service used from demo"))
     monkeypatch.setattr(access.security, "alert", Mock())
+    connection = db.connection
+    monkeypatch.setattr(config, "DEMO_VISIT_ALERTS", False)
     monkeypatch.setattr(db, "connection", trap)
     monkeypatch.setattr(asf_api, "fetch_bots", trap)
     monkeypatch.setattr(asf_api, "execute", trap)
@@ -47,7 +49,7 @@ def guest(tmp_path, monkeypatch):
             assert bot.answer_callback_query.call_count == before + 1
         return demo._sessions.get(uid)
 
-    yield NS(click=event, clock=clock, bot=bot)
+    yield NS(click=event, clock=clock, bot=bot, connection=connection)
     trap.assert_not_called()
 
 
@@ -183,3 +185,31 @@ def test_packs(guest):
             mapping[k] for k in ("🎮", "delete", "snow", "📝")
         ]
     assert len(used) == 156
+
+
+def test_demo_visit(tmp_path, monkeypatch, guest):
+    from app import config
+    from app.database import db
+    from app.handlers import demo
+
+    monkeypatch.setattr(config, "DEMO_VISIT_ALERTS", True)
+    monkeypatch.setattr(config, "OWNER_ID", 1)
+    monkeypatch.setattr(config, "ADMIN_IDS", (1, 2))
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "demo.db")
+    monkeypatch.setattr(db, "connection", guest.connection)
+    db.initialize()
+    send = guest.bot.send_message
+    guest.click("/demo", uid=2)
+    send.assert_not_called()
+    guest.click("/start")
+    demo._sessions.clear()
+    db.initialize()
+    guest.click("/demo")
+    send.assert_called_once()
+    assert send.call_args.args[0] == 1
+    assert "<code>100</code>" in send.call_args.args[1]
+    send.side_effect = RuntimeError
+    assert guest.click("/start", uid=101)
+    send.side_effect = None
+    demo.notify_visit(guest.bot, NS(id=101, first_name="<A&B>", username="guest"))
+    assert "&lt;A&amp;B&gt; · @guest" in send.call_args.args[1]
