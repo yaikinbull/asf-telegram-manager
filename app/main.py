@@ -6,7 +6,7 @@ import time
 import telebot
 from telebot import types
 
-from app.config import BOT_TOKEN, START_TIME_FILE
+from app.config import BOT_TOKEN, START_TIME_FILE, PUBLIC_DEMO, ADMIN_IDS
 from app.database import db
 from app.handlers.access import admin_only
 from app.handlers.callbacks import handle_callbacks
@@ -77,18 +77,34 @@ def main():
     jobs.start()
     try:
         try:
-            bot.set_my_commands(
-                [
-                    types.BotCommand("start", "Главное меню и панель управления"),
-                    types.BotCommand("profile", "Мой профиль и итоги месяца"),
-                    types.BotCommand("help", "Помощь"),
-                    types.BotCommand("status", "Статус ботов"),
-                    types.BotCommand("summary", "Сводка работы и активные таймеры"),
-                    types.BotCommand("backup", "Скачать бэкап конфигов ASF"),
-                    types.BotCommand("clear_timers", "Удалить все таймеры игр"),
-                    types.BotCommand("reset_timer", "Сбросить общий счётчик времени"),
-                ]
-            )
+            commands = [
+                types.BotCommand("start", "Главное меню и панель управления"),
+                types.BotCommand("profile", "Мой профиль и итоги месяца"),
+                types.BotCommand("help", "Помощь"),
+                types.BotCommand("status", "Статус ботов"),
+                types.BotCommand("summary", "Сводка работы и активные таймеры"),
+                types.BotCommand("backup", "Скачать бэкап конфигов ASF"),
+                types.BotCommand("clear_timers", "Удалить все таймеры игр"),
+                types.BotCommand("reset_timer", "Сбросить общий счётчик времени"),
+            ]
+            if PUBLIC_DEMO:
+                preview = types.BotCommand("demo", "Попробовать демо")
+                bot.set_my_commands(
+                    [
+                        types.BotCommand("start", "Открыть панель"),
+                        preview,
+                        types.BotCommand("help", "Помощь"),
+                    ]
+                )
+                for uid in ADMIN_IDS:
+                    try:
+                        bot.set_my_commands(
+                            commands + [preview], scope=types.BotCommandScopeChat(uid)
+                        )
+                    except Exception:
+                        log.warning("Private command registration failed")
+            else:
+                bot.set_my_commands(commands)
         except Exception:
             log.warning("Telegram command registration failed")
         while not stop.is_set():

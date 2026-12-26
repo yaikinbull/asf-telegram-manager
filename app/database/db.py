@@ -271,7 +271,11 @@ def settings():
 def appearance(uid):
     with connection() as conn:
         row = conn.execute(
-            "SELECT button_colors, emoji_set FROM settings WHERE chat_id=?", (uid,)
+            """SELECT button_colors,
+                      CASE WHEN emoji_set='motion' AND theme IN ('ice','amber','iris')
+                           THEN theme ELSE emoji_set END
+               FROM settings LEFT JOIN profile_progress ON uid=chat_id WHERE chat_id=?""",
+            (uid,),
         ).fetchone()
         return tuple(row) if row else (1, "motion")
 

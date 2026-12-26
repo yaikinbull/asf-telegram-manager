@@ -111,3 +111,9 @@ def avatar(bot, uid):
             photo = bot.download_file(file.file_path)
     _avatars[uid] = (now + (900 if photo else 60), photo)
     return photo
+
+
+def theme(uid):
+    with db.connection() as conn:
+        row = conn.execute("SELECT theme FROM profile_progress WHERE uid=?", (uid,)).fetchone()
+        return row[0] if row and row[0] in THEMES else "lime"

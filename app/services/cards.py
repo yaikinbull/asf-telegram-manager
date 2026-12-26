@@ -85,7 +85,7 @@ def _header(im, title, clock=None):
     return d
 
 
-def farm(total, online, farming, paused, cpu, ram, *, clock=None, english=False):
+def farm(total, online, farming, paused, cpu, ram, *, clock=None, english=False, accent=LIME):
     if Image is None:
         return None
     try:
@@ -93,16 +93,17 @@ def farm(total, online, farming, paused, cpu, ram, *, clock=None, english=False)
         d = _header(im, "MY FARM" if english else "МОЯ ФЕРМА", clock)
         _text(d, 41, 134, "Accounts online" if english else "Аккаунты в сети", 27, MUTED)
         size = 110 if total < 1000 else 76
-        _text(d, 34, 216, online, size, LIME, 252)
+        _text(d, 34, 216, online, size, accent, 252)
         offset = min(252, round(d.textlength(str(online), font=_font(size))))
         _text(d, 54 + offset, 235, f"/ {total}", 44, WHITE, 182)
         for y, label, val in [(133, "CPU", cpu), (217, "RAM", ram)]:
             _text(d, 529, y, label, 25)
-            _text(d, 920, y, "—" if val is None else f"{val}%", 28, LIME, 130, "rm")
+            _text(d, 920, y, "—" if val is None else f"{val}%", 28, accent, 130, "rm")
             for j in range(28):
                 x = 530 + j * 14
                 d.rectangle(
-                    (x, y + 24, x + 9, y + 44), fill=LIME if j < round((val or 0) * 0.28) else RULE
+                    (x, y + 24, x + 9, y + 44),
+                    fill=accent if j < round((val or 0) * 0.28) else RULE,
                 )
         d.line((40, 301, 920, 301), RULE, 2)
         for j, (label, value) in enumerate(
@@ -115,7 +116,7 @@ def farm(total, online, farming, paused, cpu, ram, *, clock=None, english=False)
             x = 40 + j * 301
             if j:
                 d.line((x - 20, 330, x - 20, 380), RULE, 2)
-            d.rectangle((x, 348, x + 11, 359), [LIME, "#ffc652", CORAL][j])
+            d.rectangle((x, 348, x + 11, 359), [accent, "#ffc652", CORAL][j])
             _text(d, x + 26, 354, label, 24, MUTED)
             _text(d, x + 253, 353, value, 37 if value < 1000 else 29, WHITE, 85, "rm")
         return _jpeg(im, "home")
@@ -123,7 +124,7 @@ def farm(total, online, farming, paused, cpu, ram, *, clock=None, english=False)
         return None
 
 
-def account(nick, level, avatar, status, game, online, *, cover=None):
+def account(nick, level, avatar, status, game, online, *, cover=None, clock=None, accent=LIME):
     if Image is None:
         return None
     try:
@@ -134,8 +135,8 @@ def account(nick, level, avatar, status, game, online, *, cover=None):
             fade = _gradient(SIZE, (0, 0, 0), (255, 255, 255), True).getchannel("R")
             im.paste(scene, (0, 0), fade.point(lambda i: min(222, max(0, (i - 60) * 1.25))))
             im.paste(INK, (0, 0, 960, 85), Image.new("L", (960, 85), 155))
-        d = _header(im, "ПРОФИЛЬ STEAM")
-        accent = LIME if online else CORAL
+        d = _header(im, "ПРОФИЛЬ STEAM", clock)
+        accent = accent if online else CORAL
         portrait = _picture(avatar, 1024)
         if portrait:
             im.paste(ImageOps.fit(portrait, (134, 134)), (41, 119))
@@ -324,7 +325,7 @@ def _xp_bar(d, x, y, width, xp, accent):
         d.rectangle((x, y, x + round(width * (xp % 100) / 100), y + 9), accent)
 
 
-def public_rank(level, xp, badges, accent, english):
+def public_rank(level, xp, badges, accent, english, *, sample=False):
     """Dedicated public template. Never pass a private card, name, ID, or avatar."""
     if Image is None:
         return None
@@ -339,7 +340,8 @@ def public_rank(level, xp, badges, accent, english):
             d,
             42,
             52,
-            "PULSE    /    " + ("PLAYER CARD" if english else "КАРТОЧКА ИГРОКА"),
+            ("PULSE    /    DEMO    /    " if sample else "PULSE    /    ")
+            + ("PLAYER CARD" if english else "КАРТОЧКА ИГРОКА"),
             24,
             MUTED,
         )
@@ -350,5 +352,22 @@ def public_rank(level, xp, badges, accent, english):
             d, 486, 341, ("Badges" if english else "Значки") + f"  {badges}", 30, WHITE, 220, "rm"
         )
         return _jpeg(im, "pulse-rank")
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def demo(title, accent):
+    """Fixed public artwork. No private cover, avatar or system readings."""
+    if Image is None:
+        return None
+    try:
+        im = Image.new("RGB", SIZE, INK)
+        d = _header(im, "УЧЕБНАЯ ФЕРМА", "DEMO")
+        for idx, height in enumerate((62, 102, 171, 89, 145, 216, 134, 178)):
+            x = 628 + idx * 38
+            d.rectangle((x, 342 - height, x + 23, 342), accent if idx in (2, 5, 7) else RULE)
+        _text(d, 39, 204, title, 55, WHITE, 550)
+        _text(d, 42, 294, "Пробный режим", 30, accent, 520)
+        return _jpeg(im, "demo")
     except (OSError, ValueError, RuntimeError):
         return None

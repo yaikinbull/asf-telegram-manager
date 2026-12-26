@@ -6,7 +6,7 @@ from app.formatting import escaped
 from app.handlers import fleet
 from app.handlers.common import render, safe_edit
 from app.keyboards.main_kb import dashboard_inline_keyboard, keyboard
-from app.services import cards, profiles, sessions
+from app.services import cards, profiles, progress, sessions
 from app.services.fleet import TITLES
 from app.services.monitor import build_daily_summary
 
@@ -61,6 +61,7 @@ def home(bot, uid, replace=False):
             ram,
             clock=clock,
             english=prefs.language == "en",
+            accent=progress.THEMES[progress.theme(uid)][0],
         )
         stats = (
             tr(

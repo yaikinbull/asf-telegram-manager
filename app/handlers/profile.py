@@ -1,12 +1,13 @@
 """One private Telegram panel for the user's preferences and farm highlights."""
 
-from app import config
+from app import config, emoji
 from app.formatting import escaped
 from app.handlers import dashboard
 from app.handlers.common import render
 from app.handlers.confirmation import STALE
 from app.keyboards.main_kb import keyboard
 from app.services import cards, profiles, recap, progress
+from app.database import db
 
 PAGE = 10
 VIEWS = ("month", "last", "records", "previous_records")
@@ -79,6 +80,22 @@ def show(bot, user, styling=False):
             tr("🎨 <b>Стиль профиля</b>", "🎨 <b>Profile style</b>"),
             tr("Цвет меняется на личной и публичной карточках.", "Accent applies to both cards."),
         ]
+        if config.PULSE_EMOJI:
+            if db.appearance(uid)[1] in ("standard", "lime"):
+                lines.append(
+                    tr(
+                        "Чтобы эмодзи меняли цвет, включите Motion в настройках отображения.",
+                        "Enable Motion in display settings to match emoji colors.",
+                    )
+                )
+            else:
+                lines.append(
+                    tr(
+                        "Анимированные эмодзи следуют за стилем.",
+                        "Animated emoji follow this theme.",
+                    )
+                )
+            lines.append(emoji.pack_link(rank.theme, prefs.language == "en").strip())
         if rank.avatar and not photo:
             lines.append(
                 tr(

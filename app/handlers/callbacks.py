@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from app import config
 from app.services.releases import BUILD
+from app.services import progress
 from app.services.banner_fx import MODES
 from app.database import db
 from app.formatting import escaped
@@ -121,6 +122,13 @@ def handle_callbacks(bot, call):
         slow_until.pop(uid, None)
         db.audit(uid, "Эффект баннера · " + effect)
         data = "display"
+    if config.PULSE_EMOJI and data.startswith("palette:"):
+        theme = data.partition(":")[2]
+        if theme not in progress.THEMES:
+            return bot.answer_callback_query(call.id, STALE)
+        progress.style(uid, theme)
+        db.change_setting(uid, "motion")
+        data = "display"
     display_actions = {
         "toggle_display": "compact",
         "toggle_colors": "button_colors",
@@ -199,13 +207,23 @@ def handle_callbacks(bot, call):
                     ]
                 )
             if config.PULSE_EMOJI:
-                description += "\n\nЭмодзи · анимация, статика или обычные"
+                description += "\n\nЭмодзи · Motion совпадает со стилем профиля"
+                current_theme = progress.theme(uid)
+                themes = [
+                    (
+                        ("✓ " if current_theme == key and options["emoji_set"] == "motion" else "")
+                        + ru,
+                        "palette:" + key,
+                    )
+                    for key, (_, ru, _) in progress.THEMES.items()
+                ]
+                rows.extend([themes[:2], themes[2:]])
                 rows.append(
                     [
                         (("✓ " if options["emoji_set"] == key else "") + label, "emoji:" + key)
                         for key, label in [
                             ("motion", "Motion"),
-                            ("lime", "Lime"),
+                            ("lime", "Статика"),
                             ("standard", "Обычные"),
                         ]
                     ]

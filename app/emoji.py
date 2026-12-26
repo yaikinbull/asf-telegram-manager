@@ -49,6 +49,10 @@ class _PanelButton(InlineKeyboardButton):
 
 def _style(button):
     action = button.callback_data
+    if action in ("demo:accounts", "demo:games"):
+        return "primary"
+    if action == "demo:home" and button.text.startswith("🔄"):
+        return "success"
     if (
         getattr(button, "danger", False)
         or action in {"ask_restart", "ask_reboot", "game_stop", "clear", "pwr_stop_ASF"}
@@ -69,7 +73,7 @@ def _style(button):
     if action.startswith(("notify:", "setup:")) and button.text.startswith("✅ "):
         return "success"
     if action.startswith(
-        ("filter:", "sessions:", "emoji:", "fx:", "profile:")
+        ("filter:", "sessions:", "emoji:", "fx:", "profile:", "palette:", "demo:theme:")
     ) and button.text.startswith("✓ "):
         return "primary"
     if action == "home" and button.text.startswith("🔄"):
@@ -94,13 +98,31 @@ _ACTIONS = {
 }
 
 
-def motion_button(action):
+_PACKS = {
+    name: json.loads(
+        (Path(__file__).parent / "assets" / f"emoji_{name}.json").read_text(encoding="utf-8")
+    )
+    for name in ("ice", "amber", "iris")
+}
+
+
+def pack_link(theme, english=False):
+    if not config.PULSE_EMOJI:
+        return ""
+    pack = "Motion2" if theme == "lime" else theme.title()
+    text = "Add emoji pack" if english else "Добавить набор эмодзи"
+    return f'\n<a href="https://t.me/addemoji/Pulse{pack}_by_yaikigay">{text}</a>'
+
+
+def motion_button(action, ids=_IDS):
+    extras = _MOTION if ids is _IDS else ids
     parts = action.split(":")
     if parts[0] == "tools" and len(parts) > 1:
         key = _ACTIONS.get(parts[1], parts[1])
-        return _MOTION.get(key) or _ICONS.get(key, (None, None))[1]
+        icon = _ICONS.get(key)
+        return ids[icon[0]] if icon else extras.get(key)
     if parts[0] == "fx" and parts[-1] in ("snow", "sparks"):
-        return _MOTION[parts[-1]]
+        return extras[parts[-1]]
 
 
 def keyboard(markup, ids=_IDS, colors=True):
@@ -117,8 +139,8 @@ def keyboard(markup, ids=_IDS, colors=True):
                 glyph, label = "➡", "Вперёд"
             icon = _ICONS.get(glyph.rstrip("\ufe0f"))
             ident = ids[icon[0]] if ids and icon and label.strip() else None
-            if ids is _IDS:
-                custom = motion_button(button.callback_data)
+            if ids is not None and ids is not _LIME:
+                custom = motion_button(button.callback_data, ids)
                 if custom:
                     ident = custom
                     label = button.text
@@ -133,10 +155,12 @@ def keyboard(markup, ids=_IDS, colors=True):
     return result
 
 
-def deliver(send, text, markup=None, *, uid=None):
+def deliver(send, text, markup=None, *, uid=None, theme="lime"):
     """Retry explicit presentation rejections only. A timeout may already have sent the message."""
-    colors, mode = db.appearance(uid) if uid is not None else (True, "motion")
-    ids = {"motion": _IDS, "lime": _LIME}.get(mode) if config.PULSE_EMOJI else None
+    colors, mode = (
+        db.appearance(uid) if uid is not None else (True, "motion" if theme == "lime" else theme)
+    )
+    ids = {"motion": _IDS, "lime": _LIME, **_PACKS}.get(mode) if config.PULSE_EMOJI else None
     if ids or (colors and markup):
         try:
             return send(decorate(text, ids) if ids else text, keyboard(markup, ids, colors))

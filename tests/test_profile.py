@@ -371,3 +371,30 @@ def test_private_photo_and_public_card(store, monkeypatch):
     click("style:photo")
     assert "недоступно" in render.call_args.args[2]
     click("style:icon")
+
+
+def test_motion_follows_style_and_preserves_static_preferences(store, monkeypatch):
+    from app import config, emoji
+    from app.handlers import callbacks
+    from app.services import progress
+
+    monkeypatch.setattr(config, "PULSE_EMOJI", True)
+    bot = Mock()
+    message = NS(message_id=7, chat=NS(id=1))
+
+    def click(action):
+        callbacks.handle_callbacks(
+            bot, NS(data=action, id="q", message=message, from_user=NS(id=1, first_name="Sample"))
+        )
+        return bot.edit_message_media.call_args.kwargs["media"].caption
+
+    assert emoji._PACKS["ice"]["🎨"] in click("palette:ice")
+    assert progress.theme(1) == "ice" and store.appearance(1) == (1, "ice")
+    assert store.appearance(2) == (1, "motion")
+    assert emoji._PACKS["iris"]["🎨"] in click("profile:style:iris")
+    assert emoji._LIME["🎨"] in click("emoji:lime")
+    assert emoji._LIME["🎨"] in click("profile:style:amber")
+    assert "<tg-emoji" not in click("emoji:standard")
+    assert emoji._PACKS["amber"]["🎨"] in click("emoji:motion")
+    store.initialize()
+    assert store.appearance(1) == (1, "amber")

@@ -1,5 +1,6 @@
 import logging
 from contextlib import suppress
+from app import config
 from app.handlers import security
 from app.config import ADMIN_IDS
 from app.handlers.common import remove, render
@@ -14,6 +15,19 @@ def admin_only(bot, handler, *, callback=False):
         user = getattr(event, "from_user", None)
         uid = getattr(user, "id", None)
         message = event.message if callback else event
+        if (
+            config.PUBLIC_DEMO
+            and message
+            and type(uid) is int
+            and uid > 0
+            and message.chat.id == uid
+            and getattr(message.chat, "type", None) == "private"
+        ):
+            from app.handlers import demo
+
+            # Never fall through to real handlers, even after a failed guest render.
+            if uid not in ADMIN_IDS or demo.preview(event, callback):
+                return demo.dispatch(bot, event, callback)
         if uid not in ADMIN_IDS or not message or message.chat.id != uid:
             if callback:
                 with suppress(Exception):

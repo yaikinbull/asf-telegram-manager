@@ -53,6 +53,14 @@ PULSE_EMOJI = (
     else PULSE_EMOJI in ("1", "true", "yes")
 )
 
+# Existing private installations must explicitly opt in to the guest sandbox.
+_demo_mode = os.getenv("PULSE_PUBLIC_DEMO", "auto").strip().lower()
+PUBLIC_DEMO = (
+    BOT_TOKEN.partition(":")[0] == "9247362493"
+    if _demo_mode == "auto"
+    else _demo_mode in ("1", "true", "yes")
+)
+
 STEAM_WEB_API_KEY = os.getenv("STEAM_WEB_API_KEY", "").strip()
 
 BACKUP_PUBLIC_KEY = os.getenv("BACKUP_PUBLIC_KEY", "").strip()

@@ -1,0 +1,342 @@
+"""Public simulator. All actions are local to a bounded, short-lived chat session."""
+
+import logging
+from collections import OrderedDict
+from contextlib import suppress
+from copy import deepcopy
+from dataclasses import dataclass, field
+from threading import Lock
+from time import monotonic
+from functools import lru_cache
+
+from telebot.apihelper import ApiTelegramException
+from telebot.types import InputMediaPhoto
+
+from app.emoji import deliver, pack_link
+from app.keyboards.main_kb import keyboard
+from app.services import cards
+from app.services.progress import THEMES
+
+TTL = 1800
+MAX_SESSIONS = 512
+COMMANDS = {
+    "/start": "home",
+    "/demo": "home",
+    "/help": "help",
+    "/status": "accounts",
+    "/profile": "profile",
+    "/summary": "stats",
+}
+NAMES = ("Nova", "Orbit", "Vega")
+GAMES = ("Dota 2", "Subnautica", "Portal 2", "Stardew Valley")
+DURATIONS = {"minute": 60, "hour": 3600, "night": 28800}
+HOME = ("🏠 Главная", "home")
+_lock = Lock()
+_sessions = OrderedDict()
+_busy = set()
+_photos = {}
+
+
+@dataclass
+class Session:
+    last: float = 0
+    mid: int = 0
+    allowed: set = field(default_factory=set)
+    theme: str = "lime"
+    selected: int = 0
+    games: list = field(default_factory=lambda: [0, 1, 2])
+    playing: list = field(default_factory=lambda: [True, True, False])
+    timers: list = field(default_factory=lambda: [0, 0, 0])
+    alerts: bool = True
+
+    def expire(self, now):
+        for i, end in enumerate(self.timers):
+            if end and end <= now:
+                self.playing[i] = False
+                self.timers[i] = 0
+
+    def status(self, i):
+        return "🟢 " + GAMES[self.games[i]] if self.playing[i] else "⏸ Пауза"
+
+
+def command(event):
+    return (event.text or "").strip().partition(" ")[0].partition("@")[0].lower()
+
+
+def preview(event, callback):
+    if callback:
+        return (event.data or "").startswith("demo:")
+    return command(event) == "/demo" or (event.text or "").strip() == "/start demo"
+
+
+def panel(state, action, now):
+    """Only receives actions from COMMANDS or buttons on the current demo panel."""
+    state.expire(now)
+    key, _, arg = action.partition(":")
+    if key == "select":
+        state.selected = int(arg)
+        action = "account"
+    i = state.selected
+    if key == "play":
+        state.games[i] = int(arg)
+        state.playing[i] = True
+        state.timers[i] = 0
+        action = "account"
+    elif action == "toggle":
+        state.playing[i] = not state.playing[i]
+        state.timers[i] = 0
+        action = "account"
+    elif key == "duration":
+        state.timers[i] = now + DURATIONS[arg]
+        state.playing[i] = True
+        action = "timers"
+    elif action == "cancel":
+        state.timers[i] = 0
+        action = "timers"
+    elif action == "alerts":
+        state.alerts = not state.alerts
+        action = "settings"
+    elif key == "theme":
+        state.theme = arg
+        action = "style"
+
+    back = "home"
+    active = sum(state.playing)
+    if action == "home":
+        title = "Моя ферма"
+        body = (
+            f"🟢 В игре {active} из 3  ·  ⏱ Таймеров {sum(bool(v) for v in state.timers)}\n\n"
+            "Попробуйте сменить игру, поставить таймер или выбрать стиль профиля. Все аккаунты вымышлены. Пароль Steam не нужен."
+        )
+        rows = [
+            [("🤖 Аккаунты", "accounts"), ("🎮 Игры", "games")],
+            [("🔐 Guard", "guard"), ("⏱ Таймеры", "timers")],
+            [("📊 Статистика", "stats"), ("🖥 Сервер", "server")],
+            [("👤 Профиль", "profile"), ("🎨 Стиль", "style")],
+            [("⚙️ Настройки", "settings"), ("🔄 Обновить", "home")],
+        ]
+    elif action == "accounts":
+        title = "Аккаунты"
+        body = "Выберите аккаунт. Игры и таймеры у каждого свои."
+        rows = [
+            [(f"🤖 {name} · {state.status(idx)}", f"select:{idx}")]
+            for idx, name in enumerate(NAMES)
+        ]
+    elif action == "account":
+        title = NAMES[i]
+        body = state.status(i) + "\n" + ("⏱ Таймер включён" if state.timers[i] else "⏱ Без таймера")
+        rows = [
+            [(("⏸ Пауза" if state.playing[i] else "▶️ Запустить"), "toggle")],
+            [("🎮 Игры", "games"), ("⏱ Таймер", "timers")],
+        ]
+        back = "accounts"
+    elif action == "games":
+        title = "Игры"
+        body = f"👤 {NAMES[i]} · {state.status(i)}\nВыбор игры перезапустит демосессию этого аккаунта и сбросит его таймер."
+        buttons = [(game, f"play:{j}") for j, game in enumerate(GAMES)]
+        rows = [buttons[:2], buttons[2:], [("👥 Сменить аккаунт", "accounts")]]
+        back = "account"
+    elif action == "timers":
+        title = "Таймеры"
+        body = f"👤 {NAMES[i]} · {state.status(i)}\nЗапустить {GAMES[state.games[i]]} и поставить на паузу через…\n"
+        for j, end in enumerate(state.timers):
+            if end:
+                m, s = divmod(int(end - now), 60)
+                body += f"\n⏱ {NAMES[j]} · {m:02}:{s:02}"
+        rows = [
+            [
+                ("1 мин", "duration:minute"),
+                ("1 час", "duration:hour"),
+                ("8 часов", "duration:night"),
+            ],
+            [("🔄 Обновить", "timers"), ("👥 Аккаунты", "accounts")],
+        ]
+        if state.timers[i]:
+            rows.append([("❌ Отменить · " + NAMES[i], "cancel")])
+        back = "account"
+    elif action == "guard":
+        title = "Steam Guard"
+        body = "🔐 Коды скрыты в демо. Для знакомства с панелью не присылайте логины, пароли и коды Steam."
+        rows = [[("🤖 Аккаунты", "accounts")]]
+    elif action == "server":
+        title = "Сервер"
+        body = "🖥 Пример показателей\n\nCPU  ▰▰▱▱▱▱▱▱  25%\nRAM  ▰▰▰▰▱▱▱▱  50%\nSSD  ▰▰▰▱▱▱▱▱  38%\n\nУправление сервером в демо закрыто."
+        rows = [[("📊 Статистика", "stats")]]
+    elif action == "stats":
+        title = "Статистика"
+        body = (
+            "📈 Пример за неделю\n<code>▂▅▆▃▇█▅</code>  96 часов на трёх аккаунтах\n⭐ Лидер · Nova · 42 ч\n\n"
+            f"Сейчас в игре · {active} из 3"
+        )
+        rows = [[("🤖 Аккаунты", "accounts"), ("👤 Профиль", "profile")]]
+    elif action == "profile":
+        title = "Профиль"
+        body = (
+            "👤 Гость · пример профиля\n⭐ Уровень 4 · 375 XP · 5 значков\n🎨 Стиль · "
+            + THEMES[state.theme][1]
+        )
+        rows = [[("🎨 Выбрать стиль", "style"), ("📈 Итоги", "stats")]]
+    elif action == "style":
+        title = "Оформление"
+        body = (
+            "🎨 Стиль · "
+            + THEMES[state.theme][1]
+            + "\nСмените цвет и посмотрите, как выглядят кнопки на главной."
+            + pack_link(state.theme)
+        )
+        buttons = [
+            (("✓ " if k == state.theme else "") + ru, "theme:" + k)
+            for k, (_, ru, _) in THEMES.items()
+        ]
+        rows = [buttons[:2], buttons[2:]]
+        back = "profile"
+    elif action == "settings":
+        title = "Настройки"
+        body = "Изменения видны только вам. Реальных уведомлений демо не отправляет."
+        rows = [
+            [("🔔 Оповещения · " + ("вкл" if state.alerts else "выкл"), "alerts")],
+            [("🎨 Стиль", "style"), ("📖 Помощь", "help")],
+            [("🔄 Сбросить демо", "reset")],
+        ]
+    elif action == "help":
+        title = "Как попробовать"
+        body = (
+            "Откройте «Аккаунты», выберите игру и таймер на минуту. Обновите экран, чтобы увидеть остановку.\n\n"
+            "Настройки демо сбрасываются после 30 минут бездействия или перезапуска. Доступа к настоящей ферме нет."
+        )
+        rows = [[("🤖 Выбрать аккаунт", "accounts")]]
+    else:
+        raise ValueError("Invalid demo action")
+    if action != "home":
+        rows.append([("⬅️ Назад", back), HOME] if back != "home" else [HOME])
+    state.allowed = {"demo:" + target for row in rows for _, target in row}
+    kb = keyboard(
+        *[[(label, "demo:" + target) for label, target in row] for row in rows], back=None
+    )
+    # Only public constants and simulated state can participate in the media cache.
+    details = ()
+    if action == "home":
+        details = (active,)
+    elif action == "account":
+        details = (state.playing[i], GAMES[state.games[i]])
+    return (title, state.theme, details), "🎛 <b>Демо · " + title + "</b>\n\n" + body, kb
+
+
+@lru_cache(maxsize=64)
+def artwork(title, theme, details):
+    accent = THEMES[theme][0]
+    if title == "Моя ферма":
+        return cards.farm(3, 3, 0, 3 - details[0], 25, 50, clock="DEMO", accent=accent)
+    if title in NAMES:
+        playing, game = details
+        return cards.account(
+            title,
+            42,
+            None,
+            "В игре" if playing else "Пауза",
+            game if playing else "",
+            True,
+            clock="DEMO",
+            accent=accent,
+        )
+    if title == "Профиль":
+        return cards.public_rank(4, 375, 5, accent, False, sample=True)
+    return cards.demo(title, accent)
+
+
+def _render(bot, uid, state, action, now):
+    cache_key, text, kb = panel(state, action, now)
+    art = artwork(*cache_key)
+
+    def send(body, markup):
+        if not art:
+            if state.mid:
+                return bot.edit_message_text(
+                    body, chat_id=uid, message_id=state.mid, reply_markup=markup
+                )
+            return bot.send_message(uid, body, reply_markup=markup)
+
+        def photo(source):
+            if state.mid:
+                return bot.edit_message_media(
+                    media=InputMediaPhoto(source, caption=body, parse_mode="HTML"),
+                    chat_id=uid,
+                    message_id=state.mid,
+                    reply_markup=markup,
+                )
+            return bot.send_photo(uid, source, caption=body, reply_markup=markup)
+
+        cached = _photos.get(cache_key)
+        try:
+            sent = photo(cached or art)
+        except ApiTelegramException as exc:
+            if not cached or exc.error_code != 400 or "file" not in exc.description.lower():
+                raise
+            sent = photo(art)
+        sizes = getattr(sent, "photo", None)
+        if isinstance(sizes, list) and sizes:
+            _photos[cache_key] = sizes[-1].file_id
+        return sent
+
+    try:
+        sent = deliver(send, text, kb, theme=state.theme)
+    except ApiTelegramException as exc:
+        if state.mid and "message is not modified" in exc.description.lower():
+            return
+        raise
+    if not state.mid:
+        state.mid = sent.message_id
+
+
+def dispatch(bot, event, callback):
+    uid = event.from_user.id
+    now = monotonic()
+    action = event.data if callback else COMMANDS.get(command(event))
+    if not callback and not action:
+        return
+    error = None
+    with _lock:
+        while _sessions and next(iter(_sessions.values())).last + TTL <= now:
+            _sessions.popitem(last=False)
+        old = _sessions.get(uid)
+        if old and old.last + TTL <= now:
+            old = None
+        if uid in _busy or (old and now - old.last < 0.35):
+            error = "Подождите секунду"
+        elif callback and (
+            not old or old.mid != event.message.message_id or action not in old.allowed
+        ):
+            error = "Откройте демо заново через /demo"
+        else:
+            _busy.add(uid)
+    if error:
+        if callback:
+            with suppress(Exception):
+                bot.answer_callback_query(event.id, error)
+        return
+    try:
+        if callback:
+            with suppress(Exception):
+                bot.answer_callback_query(event.id)
+            action = action[5:]
+        state = deepcopy(old) if old else Session()
+        if action == "reset":
+            state = Session(mid=state.mid)
+            action = "home"
+        if not callback:
+            state.mid = 0
+        _render(bot, uid, state, action, now)
+        with _lock:
+            state.last = now
+            _sessions[uid] = state
+            _sessions.move_to_end(uid)
+            if len(_sessions) > MAX_SESSIONS:
+                _sessions.popitem(last=False)
+        if old and old.mid != state.mid:
+            with suppress(Exception):
+                bot.delete_message(uid, old.mid)
+    except Exception as exc:
+        logging.getLogger("asf_manager").warning("Demo panel failed (%s)", type(exc).__name__)
+    finally:
+        with _lock:
+            _busy.discard(uid)
