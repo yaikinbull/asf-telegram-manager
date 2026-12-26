@@ -68,9 +68,9 @@ def _style(button):
         return "success"
     if action.startswith(("notify:", "setup:")) and button.text.startswith("✅ "):
         return "success"
-    if action.startswith(("filter:", "sessions:", "emoji:", "fx:")) and button.text.startswith(
-        "✓ "
-    ):
+    if action.startswith(
+        ("filter:", "sessions:", "emoji:", "fx:", "profile:")
+    ) and button.text.startswith("✓ "):
         return "primary"
     if action == "home" and button.text.startswith("🔄"):
         return "success"

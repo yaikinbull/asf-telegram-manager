@@ -9,7 +9,7 @@ def process_wizard(bot, message):
     chat_id, text = message.chat.id, message.text.strip()
     if text == "❌ Отмена":
         USER_WIZARD.pop(chat_id, None)
-        render(bot, chat_id, "❌ Действие отменено.", reply_markup=main_keyboard())
+        render(bot, chat_id, "❌ Действие отменено.", reply_markup=main_keyboard(chat_id))
         return
     state = USER_WIZARD[chat_id]
     mode = state.get("mode", "add_bot")

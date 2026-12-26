@@ -48,6 +48,10 @@ def handle_callbacks(bot, call):
         from app.handlers import security
 
         return security.route(bot, call)
+    if data == "profile" or data.startswith("profile:"):
+        from app.handlers import profile
+
+        return profile.route(bot, call)
     if data.startswith("eco:"):
         from app.handlers import finance
 

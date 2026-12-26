@@ -41,7 +41,8 @@ def observe(accounts):
 def record(current, now):
     with db.connection() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        conn.execute("DELETE FROM game_sessions WHERE last_seen < ?", (now - 30 * DAY,))
+        # Keep the entire previous calendar month, including time-zone boundaries.
+        conn.execute("DELETE FROM game_sessions WHERE last_seen < ?", (now - 65 * DAY,))
         rows = conn.execute("SELECT * FROM game_sessions WHERE active=1").fetchall()
         pending = set(current)
         for row in rows:

@@ -1,4 +1,3 @@
-import datetime
 import html
 import math
 import time
@@ -12,7 +11,7 @@ from app.handlers.state import TARGET_BOT, USER_WIZARD
 from app.keyboards.bots_kb import key as account_key
 from app.keyboards.games_kb import games_inline_keyboard
 from app.keyboards.main_kb import cancel_wizard_keyboard, main_keyboard
-from app.services import plans
+from app.services import plans, profiles
 from app.services.accounts import get_bot_names, update_idle_config
 from app.services.asf_api import execute
 from app.services.games import GAMES, cover, search_steam_app
@@ -166,7 +165,8 @@ def process_game(bot, chat_id, text, state, mode):
 
             def apply_game():
                 end_ts = time.time() + hrs * 3600.0
-                end_dt = datetime.datetime.fromtimestamp(end_ts).strftime("%d.%m %H:%M")
+                prefs = profiles.get(chat_id)
+                end_dt = prefs.local(end_ts).strftime("%d.%m %H:%M") + " · " + prefs.zone
                 plans.check_launch(t_bot, aid)
                 execute(f"play {t_bot} {aid}")
                 update_idle_config(t_bot, aid, mode="set")
@@ -186,7 +186,7 @@ def process_game(bot, chat_id, text, state, mode):
                     + f" ({c(aid)})\n⏳ Остановка через: "
                     + b(f"{hrs:g} ч.")
                     + f" ({c(end_dt)})\n\nИгра запущена. По истечении времени я остановлю её и уберу из Idle.",
-                    reply_markup=main_keyboard(),
+                    reply_markup=main_keyboard(chat_id),
                     banner="timers",
                 )
                 return
@@ -218,7 +218,7 @@ def process_game(bot, chat_id, text, state, mode):
                 bot,
                 chat_id,
                 "❌ Ни одной игры не найдено. Попробуйте написать название точнее или указать AppID.",
-                reply_markup=main_keyboard(),
+                reply_markup=main_keyboard(chat_id),
                 banner="search",
             )
             return
@@ -238,7 +238,7 @@ def process_game(bot, chat_id, text, state, mode):
             if not_found:
                 msg += "\n\n⚠️ Не найдены: " + ", ".join(not_found)
             msg += "\n\n" + c(escaped(html.unescape(res), max(100, 4000 - len(msg))))
-            render(bot, chat_id, msg, reply_markup=main_keyboard(), banner="games")
+            render(bot, chat_id, msg, reply_markup=main_keyboard(chat_id), banner="games")
             return
 
         ask(

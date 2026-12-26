@@ -30,6 +30,7 @@ def handle_message(bot, message):
         return rescue(bot, chat_id)
     if command in (
         "/start",
+        "/profile",
         "/help",
         "/status",
         "/summary",
@@ -40,11 +41,15 @@ def handle_message(bot, message):
         USER_WIZARD.pop(chat_id, None)
         if command == "/start":
             return dashboard.start(bot, chat_id)
+        if command == "/profile":
+            from app.handlers import profile
+
+            return profile.show(bot, message.from_user)
         if command == "/help":
             render(
                 bot,
                 chat_id,
-                "/start — Главное меню и панель управления\n/help — Помощь\n/status — Статус ботов\n/summary — Сводка работы и активные таймеры\n/backup — Скачать бэкап конфигов ASF\n/clear_timers — Удалить все таймеры игр\n/reset_timer — Сбросить общий счётчик времени",
+                "/start — Главное меню и панель управления\n/profile — Профиль и итоги месяца\n/help — Помощь\n/status — Статус ботов\n/summary — Сводка работы и активные таймеры\n/backup — Скачать бэкап конфигов ASF\n/clear_timers — Удалить все таймеры игр\n/reset_timer — Сбросить общий счётчик времени",
                 reply_markup=keyboard(back="settings"),
                 banner="help",
             )
@@ -143,7 +148,7 @@ def handle_message(bot, message):
                 bot,
                 chat_id,
                 c(escaped(html.unescape(reply), 3900)),
-                reply_markup=main_keyboard(),
+                reply_markup=main_keyboard(chat_id),
                 banner="system",
             )
 

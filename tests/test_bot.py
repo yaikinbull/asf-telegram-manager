@@ -39,7 +39,9 @@ class BotTests(unittest.TestCase):
         self.assertEqual(db.DB_PATH, root / "data/bot.db")
         db.initialize()
         with db.connection() as conn:
-            conn.execute("DELETE FROM metadata WHERE key LIKE 'panel:%' OR key LIKE 'header:%'")
+            conn.execute(
+                "DELETE FROM metadata WHERE key LIKE 'panel:%' OR key LIKE 'header:%' OR key LIKE 'setup:%'"
+            )
         from app.handlers.common import cancel_expiry
 
         self.addCleanup(cancel_expiry, 2)
@@ -244,7 +246,7 @@ class BotTests(unittest.TestCase):
         self.assertEqual(len(client.callback_query_handlers), 1)
         self.assertEqual(
             {cmd.command for cmd in register.call_args.args[0]},
-            set("start status help summary backup reset_timer clear_timers".split()),
+            set("start profile status help summary backup reset_timer clear_timers".split()),
         )
 
     def test_commands(self):
@@ -679,7 +681,12 @@ with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.tele
     def test_home_and_server(self):
         self.send("/start")
         self.assertNotIn("/help", self.panel()[0])
-        self.assertEqual(len(self.panel()[1].keyboard), 4)
+        self.assertEqual(len(self.panel()[1].keyboard), 6)
+        self.assertIn("Русский", self.labels())
+        self.assertIn("English", self.labels())
+        self.click("setup:done")
+        self.assertEqual(len(self.panel()[1].keyboard), 5)
+        self.assertIn("Профиль", self.labels())
         self.bot.reset_mock()
         self.click("view_server")
         self.assertIn("CPU", self.panel()[0])

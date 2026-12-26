@@ -1,11 +1,12 @@
 import time
 
+from app import config
 from app.database import db
 from app.formatting import escaped
 from app.handlers import fleet
 from app.handlers.common import render, safe_edit
 from app.keyboards.main_kb import dashboard_inline_keyboard, keyboard
-from app.services import cards, sessions
+from app.services import cards, profiles, sessions
 from app.services.fleet import TITLES
 from app.services.monitor import build_daily_summary
 
@@ -30,13 +31,14 @@ def view_summary(bot, call):
 
 
 def home(bot, uid, replace=False):
-    from time import strftime
-
     from app.keyboards.main_kb import main_keyboard
     from app.services.asf_api import IPCError, fetch_bots
     from app.services.fleet import flags
     from app.services.system_ops import metrics
 
+    prefs = profiles.get(uid)
+    tr = prefs.tr
+    clock = prefs.local().strftime("%H:%M")
     cover = None
     cpu = ram = None
     try:
@@ -44,24 +46,43 @@ def home(bot, uid, replace=False):
         ram = round(100 * used / size)
         health = f"🖥 CPU {cpu}%  ·  RAM {ram}%"
     except (OSError, ValueError, KeyError, ZeroDivisionError):
-        health = "🖥 Метрики недоступны"
+        health = tr("🖥 Метрики недоступны", "🖥 Metrics unavailable")
 
     try:
         accounts = fetch_bots()
         counts = [flags(x) for x in accounts.values()]
         online, farming, paused = map(sum, zip(*counts)) if counts else (0, 0, 0)
-        cover = cards.farm(len(accounts), online, farming, paused, cpu, ram)
+        cover = cards.farm(
+            len(accounts),
+            online,
+            farming,
+            paused,
+            cpu,
+            ram,
+            clock=clock,
+            english=prefs.language == "en",
+        )
         stats = (
-            f"🟢 ASF работает  ·  {online}/{len(accounts)} в сети\n"
-            f"🃏 Фармят: {farming}  ·  Idle: {online - farming - paused}  ·  ⏸ {paused}"
+            tr(
+                f"🟢 ASF работает  ·  {online}/{len(accounts)} в сети\n",
+                f"🟢 ASF running  ·  {online}/{len(accounts)} online\n",
+            )
+            + tr("🃏 Фармят: ", "🃏 Farming: ")
+            + f"{farming}  ·  Idle: {online - farming - paused}  ·  ⏸ {paused}"
         )
     except IPCError as exc:
-        stats = "🔴 " + str(exc)
+        stats = "🔴 " + tr(str(exc), "ASF IPC unavailable. Check the service and IPC credentials.")
     return render(
         bot,
         uid,
-        "🎛 <b>Управление фермой</b>\n\n" + stats + "\n\n" + health + "  ·  " + strftime("%H:%M"),
-        main_keyboard(),
+        tr("🎛 <b>Управление фермой</b>", "🎛 <b>Farm dashboard</b>")
+        + "\n\n"
+        + stats
+        + "\n\n"
+        + health
+        + "  ·  "
+        + clock,
+        main_keyboard(prefs=prefs),
         replace=replace,
         banner="home",
         cover=cover,
@@ -74,9 +95,17 @@ def start(bot, uid):
             "SELECT 1 FROM metadata WHERE key IN (?,?)",
             (f"panel:{uid}", f"setup:{uid}"),
         ).fetchone()
-    if seen:
+    if seen or uid in config.VIEWER_IDS:
         return home(bot, uid, replace=True)
     return setup(bot, uid, "open", replace=True)
+
+
+def languages(prefs, setup=False):
+    prefix = "profile:setup:lang:" if setup else "profile:lang:"
+    return [
+        (("✓ " if prefs.language == code else "") + label, prefix + code)
+        for code, label in (("ru", "Русский"), ("en", "English"))
+    ]
 
 
 def setup(bot, uid, action, replace=False):
@@ -87,6 +116,8 @@ def setup(bot, uid, action, replace=False):
     if action in ("compact", "notify_disconnect", "notify_ipc", "summary_interval"):
         db.change_setting(uid, action)
     options = db.settings()[uid]
+    prefs = profiles.get(uid)
+    tr = prefs.tr
 
     def toggle(label, key):
         return ("✅ " if options[key] else "➖ ") + label, "setup:" + key
@@ -94,30 +125,37 @@ def setup(bot, uid, action, replace=False):
     return render(
         bot,
         uid,
-        "🎛 <b>Управление фермой · PULSE</b>\n\n"
-        "Выберите вид списка и нужные уведомления. ✅ — включено.\n"
-        "Изменения сохраняются сразу. Вернуться сюда можно через настройки.",
+        tr(
+            "🎛 <b>Настроим PULSE</b>\n\nВыберите язык профиля и главной, время и уведомления. ✅ — включено. Настройки сохраняются сразу.",
+            "🎛 <b>Set up PULSE</b>\n\nChoose your home and profile language, time zone and alerts. Other sections are in Russian. ✅ means enabled. Changes are saved right away.",
+        ),
         keyboard(
+            languages(prefs, setup=True),
+            [(f"⏱ {prefs.zone} · {prefs.local():%H:%M}", "profile:setup:zones")],
             [
                 (
-                    "Вид: " + ("компактный" if options["compact"] else "подробный"),
+                    tr("Вид: компактный", "View: compact")
+                    if options["compact"]
+                    else tr("Вид: подробный", "View: detailed"),
                     "setup:compact",
                 )
             ],
             [
-                toggle("Вылеты", "notify_disconnect"),
-                toggle("Связь с ASF", "notify_ipc"),
+                toggle(tr("Вылеты", "Disconnects"), "notify_disconnect"),
+                toggle(tr("Связь с ASF", "ASF connection"), "notify_ipc"),
             ],
-            [toggle("Автосводка", "summary_interval")],
-            [("Открыть панель →", "setup:done")],
+            [toggle(tr("Автосводка", "Auto summary"), "summary_interval")],
+            [(tr("Открыть панель →", "Open dashboard →"), "setup:done")],
             back=None,
         ),
         replace=replace,
+        cover=cards.preferences(prefs, setup=True),
     )
 
 
 def history(bot, uid, days, page):
     now = time.time()
+    prefs = profiles.get(uid)
     buckets, rows, page, pages = sessions.report(days, page, now)
     peak = max(buckets) or 1
     chart = "".join("▁▂▃▄▅▆▇█"[int(x / peak * 7)] if x else "·" for x in buckets)
@@ -125,13 +163,13 @@ def history(bot, uid, days, page):
     lines = [
         f"📈 <b>Игровые сессии · {days} дн.</b>",
         f"≈ {sum(buckets) / 3600:.1f} ч по всем играм и аккаунтам",
-        f"<code>{chart}</code> → сейчас · шаг {unit}",
+        f"<code>{chart}</code> → сейчас · шаг {unit} · {prefs.zone}",
         "",
     ]
     if not rows:
         lines.append("Сессий пока нет. Данные появятся после опроса ASF.")
     for row in rows:
-        began = time.strftime("%d.%m %H:%M", time.localtime(row["started"]))
+        began = prefs.local(row["started"]).strftime("%d.%m %H:%M")
         minutes = int((row["last_seen"] - row["started"]) / 60)
         live = "🟢 " if row["active"] and now - row["last_seen"] <= sessions.MAX_GAP else ""
         aid = row["app_id"]

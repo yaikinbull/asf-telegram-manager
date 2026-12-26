@@ -21,6 +21,12 @@ _SAFE = {
     "home",
     "cancel",
     "noop",
+    "profile",
+    "profile:month",
+    "profile:last",
+    "profile:records",
+    "profile:previous_records",
+    "setup:done",
     "view_status",
     "view_server",
     "view_summary",
@@ -38,7 +44,7 @@ _SAFE = {
 _READ = re.compile(
     r"page:(?:status|timers):[0-9]{1,8}|account:menu:[0-9a-f]{12,64}|sessions:(?:1|7|30):[0-9]{1,8}|plans:[0-9]{1,8}"
 )
-_COMMAND = re.compile(r"/(?:start|help|status|summary|safe)(?:@[\w]+)?(?: [17])?", re.I)
+_COMMAND = re.compile(r"/(?:start|profile|help|status|summary|safe)(?:@[\w]+)?(?: [17])?", re.I)
 
 
 def alert(bot, uid, reason):

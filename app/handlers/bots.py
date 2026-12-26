@@ -174,6 +174,6 @@ def process_account(bot, message, chat_id, text, state):
             + c(f"input {bname} TwoFactorAuthentication КОД")
             + "\nили (если код с почты):\n"
             + c(f"input {bname} SteamGuard КОД"),
-            reply_markup=main_keyboard(),
+            reply_markup=main_keyboard(chat_id),
             banner="accounts",
         )

@@ -11,7 +11,7 @@ from app.database import db
 from app.handlers.access import admin_only
 from app.handlers.callbacks import handle_callbacks
 from app.handlers.start import handle_message
-from app.services import inventory, backups
+from app.services import inventory, backups, recap
 from app.services.logging_setup import setup_logging
 from app.services.monitor import monitor_asf, notify
 from app.services.releases import maintain
@@ -34,6 +34,12 @@ def maintenance(bot, stop, log):
             backups.run_due(send)
         except Exception:
             log.warning("Backup scheduler failed")
+        if stop.is_set():
+            return
+        try:
+            recap.scheduled(send, stop)
+        except Exception:
+            log.warning("Monthly recap scheduler failed")
         if stop.is_set():
             return
         try:
@@ -74,6 +80,7 @@ def main():
             bot.set_my_commands(
                 [
                     types.BotCommand("start", "Главное меню и панель управления"),
+                    types.BotCommand("profile", "Мой профиль и итоги месяца"),
                     types.BotCommand("help", "Помощь"),
                     types.BotCommand("status", "Статус ботов"),
                     types.BotCommand("summary", "Сводка работы и активные таймеры"),

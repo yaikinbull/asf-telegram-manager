@@ -269,7 +269,9 @@ def rescue(bot, uid):
         conn.execute("UPDATE settings SET banner_fx='off' WHERE chat_id=?", (uid,))
     old, header = current(uid), _header(uid)
     sent = bot.send_message(
-        uid, "PULSE · Анимация баннеров отключена. Выберите раздел.", reply_markup=main_keyboard()
+        uid,
+        "PULSE · Анимация баннеров отключена. Выберите раздел.",
+        reply_markup=main_keyboard(uid),
     )
     _save_panel(uid, sent.message_id, None)
     cancel_expiry(uid)

@@ -74,24 +74,24 @@ def _jpeg(im, name):
 RULE = "#353c3d"
 
 
-def _header(im, title):
+def _header(im, title, clock=None):
     d = ImageDraw.Draw(im)
     for x in (38, 58):
         d.polygon([(x, 60), (x + 15, 28), (x + 29, 28), (x + 14, 60)], fill=LIME)
     _text(d, 98, 44, "PULSE", 34)
     _text(d, 245, 44, "/   " + title, 22, MUTED)
-    _text(d, 920, 44, time.strftime("%H:%M"), 26, WHITE, 120, "rm")
+    _text(d, 920, 44, clock or time.strftime("%H:%M"), 26, WHITE, 120, "rm")
     d.line((40, 85, 920, 85), RULE, 2)
     return d
 
 
-def farm(total, online, farming, paused, cpu, ram):
+def farm(total, online, farming, paused, cpu, ram, *, clock=None, english=False):
     if Image is None:
         return None
     try:
         im = Image.new("RGB", SIZE, INK)
-        d = _header(im, "МОЯ ФЕРМА")
-        _text(d, 41, 134, "Аккаунты в сети", 27, MUTED)
+        d = _header(im, "MY FARM" if english else "МОЯ ФЕРМА", clock)
+        _text(d, 41, 134, "Accounts online" if english else "Аккаунты в сети", 27, MUTED)
         size = 110 if total < 1000 else 76
         _text(d, 34, 216, online, size, LIME, 252)
         offset = min(252, round(d.textlength(str(online), font=_font(size))))
@@ -106,7 +106,11 @@ def farm(total, online, farming, paused, cpu, ram):
                 )
         d.line((40, 301, 920, 301), RULE, 2)
         for j, (label, value) in enumerate(
-            [("Фармят", farming), ("Пауза", paused), ("Оффлайн", total - online)]
+            [
+                ("Farming" if english else "Фармят", farming),
+                ("Paused" if english else "Пауза", paused),
+                ("Offline" if english else "Оффлайн", total - online),
+            ]
         ):
             x = 40 + j * 301
             if j:
@@ -211,4 +215,97 @@ def valuation(rows, game, money):
             )
         return _jpeg(canvas, "economy")
     except (OSError, ValueError):
+        return None
+
+
+def profile(name, role, counts, prefs, clock):
+    if Image is None:
+        return None
+    try:
+        tr = prefs.tr
+        im = Image.new("RGB", SIZE, INK)
+        d = _header(im, tr("МОЙ ПРОФИЛЬ", "MY PROFILE"), clock)
+        # Cut-out on the same slant as the PULSE mark.
+        d.polygon([(40, 260), (96, 123), (226, 123), (170, 260)], LIME)
+        d.ellipse((118, 148, 157, 187), INK)
+        d.pieslice((88, 194, 164, 265), 180, 360, INK)
+        _text(d, 254, 161, name, 54, WHITE, 657)
+        _text(d, 258, 230, role + "   /   " + prefs.zone, 26, LIME, 654)
+        d.line((40, 297, 920, 297), RULE, 2)
+        labels = tr(("Избранное", "Группы", "Планы"), ("Favorites", "Groups", "Plans"))
+        for index, (label, count) in enumerate(zip(labels, counts)):
+            x = 40 + index * 302
+            if index:
+                d.line((x - 20, 325, x - 20, 382), RULE, 2)
+            _text(d, x, 353, label, 25, MUTED, 172)
+            _text(d, x + 267, 352, count, 35 if count < 1000 else 26, WHITE, 95, "rm")
+        return _jpeg(im, "profile")
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def month(data, prefs):
+    if Image is None:
+        return None
+    try:
+        tr = prefs.tr
+        im = Image.new("RGB", SIZE, INK)
+        d = _header(
+            im,
+            tr("ИТОГИ ФЕРМЫ", "FARM RECAP") + "   /   " + data.month,
+            prefs.local().strftime("%H:%M"),
+        )
+        _text(d, 40, 143, tr("По всем аккаунтам", "Across all accounts"), 25, MUTED)
+        value = f"{data.total / 3600:,.1f}".replace(",", " ") if data.total else "—"
+        total = value + tr(" ч", " h")
+        if 0 < data.total < 3600:
+            total = str(max(1, round(data.total / 60))) + tr(" мин", " min")
+        _text(d, 35, 217, total, 65 if len(value) < 8 else 48, LIME, 398)
+        _text(d, 40, 345, tr("Активных дней", "Active days"), 25, MUTED)
+        _text(d, 396, 344, f"{data.days}/{len(data.daily)}", 32, WHITE, 127, "rm")
+        peak = max(data.daily)
+        for y in (134, 196, 258, 320):
+            d.line((446, y, 920, y), RULE, 2)
+        step = 474 / len(data.daily)
+        for index, seconds in enumerate(data.daily):
+            x = round(446 + index * step)
+            height = max(4, round(seconds / peak * 184)) if seconds else 3
+            color = LIME if seconds == peak and peak else "#82a94e" if seconds else MUTED
+            d.rectangle((x, 321 - height, x + int(step) - 5, 321), color)
+        for day in (1, 8, 15, 22, len(data.daily)):
+            x = min(908, max(459, 446 + (day - 0.5) * step))
+            _text(d, x, 360, f"{day:02}", 20, MUTED, 36, "mm")
+        return _jpeg(im, "month")
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def preferences(prefs, *, setup=False):
+    """Show the current values even while choosing a replacement."""
+    if Image is None:
+        return None
+    try:
+        tr = prefs.tr
+        im = Image.new("RGB", SIZE, INK)
+        heading = (
+            tr("БЫСТРЫЙ СТАРТ", "QUICK SETUP") if setup else tr("МОИ НАСТРОЙКИ", "PREFERENCES")
+        )
+        d = _header(im, heading, prefs.local().strftime("%H:%M"))
+        for y, stop in ((154, 183), (232, 95), (310, 226)):
+            d.rectangle((43, y - 6, 278, y + 6), RULE)
+            d.rectangle((43, y - 6, stop, y + 6), LIME)
+            d.rectangle((stop - 11, y - 23, stop + 11, y + 23), LIME)
+        for y, label, value in (
+            (154, tr("Язык", "Language"), tr("Русский", "English")),
+            (232, tr("Часовой пояс", "Time zone"), prefs.zone),
+            (
+                310,
+                tr("На главной", "Home shortcut"),
+                prefs.button(prefs.shortcut)[0].split(" ", 1)[1],
+            ),
+        ):
+            _text(d, 353, y, label, 25, MUTED, 237)
+            _text(d, 920, y, value, 30, WHITE, 318, "rm")
+        return _jpeg(im, "home" if setup else "settings")
+    except (OSError, ValueError, RuntimeError):
         return None

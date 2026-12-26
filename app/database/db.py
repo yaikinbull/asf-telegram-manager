@@ -36,6 +36,11 @@ def initialize():
           next_summary REAL NOT NULL, notify_disconnect INTEGER NOT NULL DEFAULT 1,
           compact INTEGER NOT NULL DEFAULT 1
         );
+        CREATE TABLE IF NOT EXISTS profiles (
+          chat_id INTEGER PRIMARY KEY, language TEXT NOT NULL DEFAULT 'ru',
+          utc_minutes INTEGER, shortcut TEXT NOT NULL DEFAULT 'month',
+          monthly_since TEXT, retry_at REAL NOT NULL DEFAULT 0
+        );
         CREATE TABLE IF NOT EXISTS events_log (
           id INTEGER PRIMARY KEY, created_at REAL NOT NULL, bot_name TEXT NOT NULL,
           event_type TEXT NOT NULL, message TEXT NOT NULL
@@ -136,6 +141,7 @@ def initialize():
             )
         today = datetime.now().replace(hour=21, minute=0, second=0).timestamp()
         for uid in ADMIN_IDS:
+            conn.execute("INSERT OR IGNORE INTO profiles(chat_id) VALUES(?)", (uid,))
             interval = 86400 if uid == OWNER_ID else 0
             conn.execute(
                 "INSERT OR IGNORE INTO settings(chat_id,summary_interval,next_summary,notify_disconnect,notify_ipc,compact) VALUES(?,?,?,?,?,1)",
