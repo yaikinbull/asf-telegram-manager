@@ -10,7 +10,10 @@ import pytest
 @pytest.fixture
 def guest(tmp_path, monkeypatch):
     for k, v in dict(
-        BASE_DIR=str(tmp_path), BOT_TOKEN="1:test", ADMIN_IDS="1,2", ASF_IPC_PASSWORD="fixture"
+        BASE_DIR=str(tmp_path),
+        BOT_TOKEN="1:test",
+        ADMIN_IDS="1,2",
+        ASF_IPC_PASSWORD="fixture",
     ).items():
         monkeypatch.setenv(k, v)
     from app import config
@@ -42,7 +45,12 @@ def guest(tmp_path, monkeypatch):
     def event(text, uid=100, mid=7, chat=None, kind="private"):
         clock.return_value += 1
         user = NS(id=uid)
-        msg = NS(from_user=user, message_id=mid, chat=NS(id=chat or uid, type=kind), text=text)
+        msg = NS(
+            from_user=user,
+            message_id=mid,
+            chat=NS(id=chat or uid, type=kind),
+            text=text,
+        )
         if text.startswith("/") or text == "password":
             message(msg)
         else:
@@ -528,6 +536,7 @@ def test_duplicate_launch_requests_and_bad_inputs(launch):
     with ThreadPoolExecutor(max_workers=4) as pool:
         rows = list(pool.map(lambda _: launch.join(user, "pro"), range(10)))
     assert len({r["id"] for r in rows}) == 1
+    assert sum(r["created_now"] for r in rows) == 1
     assert rows[0]["username"] == ""
     assert launch.page("all", 0)[0]["all"] == 1
     with pytest.raises(ValueError):
@@ -556,3 +565,81 @@ def test_launch_upgrade_210(analytics, launch, guest):
     assert analytics.acquisition(1) == [("VK", 1, 0, 0)]
     assert analytics.report(1)[0]["clicks"] == 3
     assert launch.pending() == 0
+
+
+def test_new_request_alert(guest, launch, monkeypatch):
+    from app import config
+    from app.database import db
+    from app.handlers import access, callbacks, owner, security
+
+    tap, bot = guest.click, guest.bot
+    bot.send_message.return_value = NS(message_id=909)
+    assert not launch.alerts_enabled()
+    render = Mock()
+    monkeypatch.setattr(owner, "render", render)
+    owner.route(bot, NS(id="q", data="owner:alerts:1:all:0", from_user=NS(id=1)))
+    db.initialize()
+    assert launch.alerts_enabled()
+    assert not config.DEMO_VISIT_ALERTS
+    tap("/tariffs")
+    tap("demo:plan:plus")
+    bot.send_message.assert_not_called()
+    tap("demo:join:plus")
+    entry = launch.get(100)
+    number = entry["id"]
+    args, kwargs = bot.send_message.call_args
+    assert args[0] == 1 and f"№{number}" in args[1] and "Plus" in args[1]
+    assert "100" not in args[1] and "tg://" not in args[1]
+    action = kwargs["reply_markup"].keyboard[0][0].callback_data
+    assert action == f"owner:open:{number}"
+    tap("demo:join:plus")
+    tap("/tariffs")
+    tap("demo:plan:pro")
+    tap("demo:join:pro")
+    bot.send_message.assert_called_once()
+    render.reset_mock()
+    monkeypatch.setattr(callbacks, "current", lambda uid: 77)
+    monkeypatch.setattr(security, "panel", Mock())
+    monkeypatch.setattr(security, "_sessions", {})
+    monkeypatch.setattr(config, "PANEL_PIN_HASH", "test")
+    dispatch = access.admin_only(bot, callbacks.handle_callbacks, callback=True)
+
+    def open_alert(uid):
+        msg = NS(message_id=909, chat=NS(type="private", id=uid))
+        dispatch(NS(from_user=NS(id=uid), message=msg, data=action, id="q"))
+
+    open_alert(1)
+    security.panel.assert_called_once()
+    render.assert_not_called()
+    monkeypatch.setattr(config, "PANEL_PIN_HASH", "")
+    open_alert(2)
+    render.assert_not_called()
+    open_alert(1)
+    assert "Pro" in render.call_args.args[2]
+    launch.withdraw(100, number)
+    open_alert(1)
+    assert "отозвана" in render.call_args.args[2]
+    owner.route(bot, NS(id="q", data="owner:alerts:0:all:0", from_user=NS(id=1)))
+    assert not launch.alerts_enabled()
+    tap("/tariffs", uid=200)
+    tap("demo:plan:free", uid=200)
+    tap("demo:join:free", uid=200)
+    assert launch.get(200)
+    bot.send_message.assert_called_once()
+
+
+def test_alert_after_guest_render_failure(guest, launch, monkeypatch):
+    from app import config
+
+    tap, bot = guest.click, guest.bot
+    tap("/tariffs")
+    tap("demo:plan:free")
+    monkeypatch.setattr(config, "DEMO_VISIT_ALERTS", True)
+    bot.edit_message_media.side_effect = TimeoutError()
+    bot.send_message.side_effect = TimeoutError()
+    tap("demo:join:free")
+    assert launch.get(100)["plan"] == "free"
+    bot.edit_message_media.side_effect = None
+    tap("demo:join:free")
+    bot.send_message.assert_called_once()
+    assert "Заявка сохранена" in bot.edit_message_media.call_args.kwargs["media"].caption

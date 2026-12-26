@@ -22,6 +22,23 @@ def date(stamp):
     return datetime.fromtimestamp(stamp, timezone.utc).strftime("%d.%m.%Y")  # noqa: UP017 (Python 3.8)
 
 
+def alerts_enabled():
+    with db.connection() as conn:
+        row = conn.execute(
+            "SELECT value FROM metadata WHERE key=?",
+            (f"waitlist_alerts:{config.OWNER_ID}",),
+        ).fetchone()
+    return row[0] == "1" if row else config.DEMO_VISIT_ALERTS
+
+
+def set_alerts(enabled):
+    with db.connection() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO metadata VALUES(?,?)",
+            (f"waitlist_alerts:{config.OWNER_ID}", "1" if enabled else "0"),
+        )
+
+
 def pending():
     with db.connection() as conn:
         return conn.execute("SELECT count(*) FROM demo_waitlist WHERE reviewed=0").fetchone()[0]
@@ -45,6 +62,10 @@ def join(user, plan):
         if config.DEMO_ANALYTICS:
             visit = audience.latest(conn, user.id, now // 86400)
             source = visit["source"] if visit else ""
+        # Check under the same write lock as the upsert so only one caller notifies.
+        created_now = not conn.execute(
+            "SELECT 1 FROM demo_waitlist WHERE uid=?", (user.id,)
+        ).fetchone()
         # Repeated confirmations don't move the application or reopen a reviewed one.
         conn.execute(
             """INSERT INTO demo_waitlist(uid, username, plan, created, source)
@@ -53,7 +74,10 @@ def join(user, plan):
                reviewed=0 WHERE demo_waitlist.plan<>excluded.plan""",
             (user.id, username, plan, now, source),
         )
-        return conn.execute("SELECT * FROM demo_waitlist WHERE uid=?", (user.id,)).fetchone()
+        return conn.execute(
+            "SELECT *, ? AS created_now FROM demo_waitlist WHERE uid=?",
+            (created_now, user.id),
+        ).fetchone()
 
 
 def withdraw(uid, number):
@@ -65,7 +89,8 @@ def review(number, plan, done):
     with db.connection() as conn:
         return (
             conn.execute(
-                "UPDATE demo_waitlist SET reviewed=? WHERE id=? AND plan=?", (done, number, plan)
+                "UPDATE demo_waitlist SET reviewed=? WHERE id=? AND plan=?",
+                (done, number, plan),
             ).rowcount
             == 1
         )

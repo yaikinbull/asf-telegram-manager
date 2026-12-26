@@ -5,6 +5,7 @@ import sqlite3
 from html import escape
 
 from app import config
+from app.keyboards.main_kb import keyboard
 from app.services import waitlist
 
 ACTIONS = {"cabinet", "tariffs", "plan", "join", "leave", "withdraw"}
@@ -70,12 +71,30 @@ def _plan(key, entry, preview):
     return "PULSE " + name, "\n".join(body), rows, "tariffs"
 
 
-def screen(user, action):
+def notify_request(bot, entry):
+    from app.services.monitor import notify
+
+    if not waitlist.alerts_enabled():
+        return
+    number = entry["id"]
+    plan = waitlist.PLANS[entry["plan"]][0]
+    notify(
+        bot,
+        config.OWNER_ID,
+        f"🔔 <b>Новая заявка №{number}</b> · {plan}\nЛист ожидания PULSE",
+        keyboard([("👤 Открыть заявку", f"owner:open:{number}")], back=None),
+    )
+
+
+def screen(user, action, after_render):
     key, _, arg = action.partition(":")
     preview = user.id in config.ADMIN_IDS
     try:
         if key == "join" and not preview:
-            return _account(user, waitlist.join(user, arg), "Заявка сохранена.")
+            entry = waitlist.join(user, arg)
+            if entry["created_now"]:
+                after_render.append(entry)
+            return _account(user, entry, "Заявка сохранена.")
         if key == "withdraw" and not preview:
             waitlist.withdraw(user.id, int(arg))
             return _account(user, waitlist.get(user.id), "Заявка отозвана.")

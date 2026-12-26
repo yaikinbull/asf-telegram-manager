@@ -22,6 +22,13 @@ from app.services.games import GAMES
 def handle_callbacks(bot, call):
     data = call.data or ""
     uid = call.from_user.id
+    # Notifications live outside the current panel. Only allow the read-only shortcut.
+    if re.fullmatch(r"owner:open:[1-9][0-9]{0,17}", data):
+        from app.handlers import owner
+
+        if uid == config.OWNER_ID and config.PUBLIC_DEMO:
+            USER_WIZARD.pop(uid, None)
+        return owner.route(bot, call)
     mid = current(uid)
     if mid is None:
         mid = call.message.message_id

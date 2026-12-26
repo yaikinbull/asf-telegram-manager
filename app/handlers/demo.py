@@ -87,7 +87,7 @@ def preview(event, callback):
     )
 
 
-def panel(state, action, now, user):
+def panel(state, action, now, user, after_render):
     """Only receives actions from COMMANDS or buttons on the current demo panel."""
     state.expire(now)
     key, _, arg = action.partition(":")
@@ -121,7 +121,7 @@ def panel(state, action, now, user):
     back = "home"
     active = sum(state.playing)
     if key in cabinet.ACTIONS:
-        title, body, rows, back = cabinet.screen(user, action)
+        title, body, rows, back = cabinet.screen(user, action, after_render)
     elif action == "welcome":
         title = "Быстрый старт"
         body = (
@@ -293,9 +293,9 @@ def artwork(title, theme, details):
     return cards.demo(title, accent)
 
 
-def _render(bot, user, state, action, now):
+def _render(bot, user, state, action, now, after_render):
     uid = user.id
-    cache_key, text, kb = panel(state, action, now, user)
+    cache_key, text, kb = panel(state, action, now, user, after_render)
     art = artwork(*cache_key)
 
     def send(body, markup):
@@ -388,6 +388,7 @@ def dispatch(bot, event, callback):
             with suppress(Exception):
                 bot.answer_callback_query(event.id, error)
         return
+    after_render = []
     try:
         if callback:
             with suppress(Exception):
@@ -413,7 +414,7 @@ def dispatch(bot, event, callback):
             action = "home"
         if not callback:
             state.mid = 0
-        _render(bot, event.from_user, state, action, now)
+        _render(bot, event.from_user, state, action, now, after_render)
         with _lock:
             state.last = now
             _sessions[uid] = state
@@ -448,3 +449,11 @@ def dispatch(bot, event, callback):
     finally:
         with _lock:
             _busy.discard(uid)
+        # A committed request survives even if Telegram failed to redraw the guest panel.
+        for entry in after_render:
+            try:
+                cabinet.notify_request(bot, entry)
+            except Exception as exc:
+                logging.getLogger("asf_manager").warning(
+                    "Waitlist alert failed (%s)", type(exc).__name__
+                )

@@ -75,7 +75,10 @@ def show(bot, uid, days=7, section="overview"):
             [other, ("🔄 Обновить", f"owner:{section}:{days}")],
             [
                 ("📈 Источники", f"owner:traffic:{days}"),
-                ("👥 Заявки" + (f" · +{pending}" if pending else ""), "owner:list:all:0"),
+                (
+                    "👥 Заявки" + (f" · +{pending}" if pending else ""),
+                    "owner:list:all:0",
+                ),
             ],
             back="settings",
         ),
@@ -143,7 +146,13 @@ def _links(bot, uid, days):
         f"{label}\n<code>https://t.me/{username}?start=demo_{key}</code>"
         for key, label in audience.CAMPAIGNS.items()
     )
-    return render(bot, uid, "\n".join(text), keyboard(back=f"owner:traffic:{days}"), banner="stats")
+    return render(
+        bot,
+        uid,
+        "\n".join(text),
+        keyboard(back=f"owner:traffic:{days}"),
+        banner="stats",
+    )
 
 
 def _requests(bot, uid, kind, index, notice=""):
@@ -183,8 +192,17 @@ def _requests(bot, uid, kind, index, notice=""):
     nav.append(("🔄 Обновить", f"owner:list:{kind}:{index}"))
     if index + 1 < pages:
         nav.append(("→", f"owner:list:{kind}:{index + 1}"))
+    enabled = waitlist.alerts_enabled()
+    alerts = (
+        "🔔 Новые заявки · вкл" if enabled else "🔕 Новые заявки · выкл",
+        f"owner:alerts:{int(not enabled)}:{kind}:{index}",
+    )
     return render(
-        bot, uid, "\n".join(text), keyboard(*rows, nav, back="owner:overview:7"), banner="stats"
+        bot,
+        uid,
+        "\n".join(text),
+        keyboard(*rows, nav, [alerts], back="owner:overview:7"),
+        banner="stats",
     )
 
 
@@ -220,6 +238,15 @@ def route(bot, call):
     if uid != config.OWNER_ID or not config.PUBLIC_DEMO:
         return bot.answer_callback_query(call.id, "Недоступно")
     data = call.data
+    opened = re.fullmatch(r"owner:open:([1-9][0-9]{0,17})", data)
+    if opened:
+        bot.answer_callback_query(call.id)
+        return _entry(bot, uid, int(opened[1]), "all", 0)
+    alerts = re.fullmatch(r"owner:alerts:([01]):(all|new|free|plus|pro):([0-9]{1,8})", data)
+    if alerts:
+        bot.answer_callback_query(call.id)
+        waitlist.set_alerts(alerts[1] == "1")
+        return _requests(bot, uid, alerts[2], int(alerts[3]))
     section = re.fullmatch(r"owner:(overview|buttons|traffic|links):(1|7|30)", data)
     listing = re.fullmatch(r"owner:list:(all|new|free|plus|pro):([0-9]{1,8})", data)
     entry = re.fullmatch(
@@ -245,5 +272,9 @@ def route(bot, call):
         return _entry(bot, uid, int(entry[1]), entry[2], int(entry[3]))
     updated = waitlist.review(int(mark[1]), mark[2], int(mark[3]))
     return _requests(
-        bot, uid, mark[4], int(mark[5]), "" if updated else "Заявка изменилась или отозвана."
+        bot,
+        uid,
+        mark[4],
+        int(mark[5]),
+        "" if updated else "Заявка изменилась или отозвана.",
     )
