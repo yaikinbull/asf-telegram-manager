@@ -218,19 +218,26 @@ def valuation(rows, game, money):
         return None
 
 
-def profile(name, role, counts, prefs, clock):
+def profile(name, role, counts, prefs, clock, *, level=1, xp=0, accent=LIME, avatar=None):
     if Image is None:
         return None
     try:
         tr = prefs.tr
         im = Image.new("RGB", SIZE, INK)
         d = _header(im, tr("МОЙ ПРОФИЛЬ", "MY PROFILE"), clock)
-        # Cut-out on the same slant as the PULSE mark.
-        d.polygon([(40, 260), (96, 123), (226, 123), (170, 260)], LIME)
-        d.ellipse((118, 148, 157, 187), INK)
-        d.pieslice((88, 194, 164, 265), 180, 360, INK)
-        _text(d, 254, 161, name, 54, WHITE, 657)
-        _text(d, 258, 230, role + "   /   " + prefs.zone, 26, LIME, 654)
+        portrait = _picture(avatar, 640)
+        if portrait:
+            im.paste(ImageOps.fit(portrait, (146, 146)), (41, 112))
+            d.rectangle((40, 111, 188, 259), outline=accent, width=3)
+        else:
+            d.polygon([(40, 260), (96, 123), (226, 123), (170, 260)], accent)
+            d.ellipse((118, 148, 157, 187), INK)
+            d.pieslice((88, 194, 164, 265), 180, 360, INK)
+        _text(d, 246, 145, name, 45, WHITE, 489)
+        _text(d, 920, 145, tr("УР. ", "LV. ") + str(level), 34, accent, 174, "rm")
+        _text(d, 248, 208, role + "   /   " + prefs.zone, 22, MUTED, 499)
+        _text(d, 920, 208, f"{xp % 100}/100 XP", 22, WHITE, 170, "rm")
+        _xp_bar(d, 248, 249, 672, xp, accent)
         d.line((40, 297, 920, 297), RULE, 2)
         labels = tr(("Избранное", "Группы", "Планы"), ("Favorites", "Groups", "Plans"))
         for index, (label, count) in enumerate(zip(labels, counts)):
@@ -307,5 +314,41 @@ def preferences(prefs, *, setup=False):
             _text(d, 353, y, label, 25, MUTED, 237)
             _text(d, 920, y, value, 30, WHITE, 318, "rm")
         return _jpeg(im, "home" if setup else "settings")
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def _xp_bar(d, x, y, width, xp, accent):
+    d.rectangle((x, y, x + width, y + 9), RULE)
+    if xp % 100:
+        d.rectangle((x, y, x + round(width * (xp % 100) / 100), y + 9), accent)
+
+
+def public_rank(level, xp, badges, accent, english):
+    """Dedicated public template. Never pass a private card, name, ID, or avatar."""
+    if Image is None:
+        return None
+    try:
+        im = Image.new("RGB", SIZE, INK)
+        d = ImageDraw.Draw(im)
+        for x in range(510, 990, 78):
+            d.polygon([(x, 420), (x + 206, 0), (x + 260, 0), (x + 54, 420)], "#171f23")
+        for x in (630, 720):
+            d.polygon([(x, 300), (x + 90, 110), (x + 155, 110), (x + 65, 300)], accent)
+        _text(
+            d,
+            42,
+            52,
+            "PULSE    /    " + ("PLAYER CARD" if english else "КАРТОЧКА ИГРОКА"),
+            24,
+            MUTED,
+        )
+        _text(d, 38, 172, ("LV. " if english else "УР. ") + str(level), 96, accent, 510)
+        _xp_bar(d, 44, 266, 440, xp, accent)
+        _text(d, 44, 341, f"{xp} XP", 33, WHITE, 210)
+        _text(
+            d, 486, 341, ("Badges" if english else "Значки") + f"  {badges}", 30, WHITE, 220, "rm"
+        )
+        return _jpeg(im, "pulse-rank")
     except (OSError, ValueError, RuntimeError):
         return None

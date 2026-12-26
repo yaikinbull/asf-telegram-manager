@@ -6,13 +6,13 @@ from app.handlers import dashboard
 from app.handlers.common import render
 from app.handlers.confirmation import STALE
 from app.keyboards.main_kb import keyboard
-from app.services import cards, profiles, recap
+from app.services import cards, profiles, recap, progress
 
 PAGE = 10
 VIEWS = ("month", "last", "records", "previous_records")
 
 
-def show(bot, user):
+def show(bot, user, styling=False):
     uid = user.id
     prefs = profiles.get(uid)
     tr = prefs.tr
@@ -23,6 +23,9 @@ def show(bot, user):
         role = tr("Наблюдатель", "Viewer")
     name = " ".join((getattr(user, "first_name", None) or "").split())[:64] or role
     counts = profiles.counts(uid)
+    rank = progress.read(uid, counts)
+    accent = progress.THEMES[rank.theme][0]
+    photo = progress.avatar(bot, uid) if rank.avatar else None
     clock = prefs.local().strftime("%H:%M")
     lines = [
         f"👤 <b>{escaped(name, 80)}</b> · {role}",
@@ -34,8 +37,19 @@ def show(bot, user):
         + tr("Планы", "Plans")
         + f" {counts[2]}",
     ]
-    rows = [[prefs.button("month"), prefs.button("records")]]
+    lines.append(
+        tr("Уровень ", "Level ")
+        + str(rank.level)
+        + f" · {rank.xp} XP · "
+        + tr("Значки ", "Badges ")
+        + f"{len(rank.earned)}/{len(progress.BADGES)}"
+    )
+    rows = [
+        [prefs.button("month"), prefs.button("records")],
+        [(tr("⭐ Мои значки", "⭐ My badges"), "profile:badges")],
+    ]
     if uid not in config.VIEWER_IDS:
+        rows[-1].append((tr("🎨 Стиль", "🎨 Style"), "profile:style"))
         lines.extend(
             ["", tr("На главной", "Home shortcut") + " · " + prefs.button(prefs.shortcut)[0]]
         )
@@ -60,13 +74,52 @@ def show(bot, user):
     rows.append(
         [(tr("⚙️ Настройки", "⚙️ Settings"), "settings"), (tr("🏠 Главная", "🏠 Home"), "home")]
     )
+    if styling:
+        lines = [
+            tr("🎨 <b>Стиль профиля</b>", "🎨 <b>Profile style</b>"),
+            tr("Цвет меняется на личной и публичной карточках.", "Accent applies to both cards."),
+        ]
+        if rank.avatar and not photo:
+            lines.append(
+                tr(
+                    "Фото Telegram недоступно. Пока показываем значок.",
+                    "Telegram photo unavailable. Showing an icon.",
+                )
+            )
+        options = [
+            (("✓ " if key == rank.theme else "") + tr(ru, en), "profile:style:" + key)
+            for key, (_, ru, en) in progress.THEMES.items()
+        ]
+        rows = [
+            options[:2],
+            options[2:],
+            [
+                (tr("Скрыть фото", "Hide photo"), "profile:style:icon")
+                if rank.avatar
+                else (
+                    tr("👤 Показать фото Telegram", "👤 Show Telegram photo"),
+                    "profile:style:photo",
+                )
+            ],
+            footer(prefs),
+        ]
     return render(
         bot,
         uid,
         "\n".join(lines),
         keyboard(*rows, back=None),
         banner="settings",
-        cover=cards.profile(name, role, counts, prefs, clock),
+        cover=cards.profile(
+            name,
+            role,
+            counts,
+            prefs,
+            clock,
+            level=rank.level,
+            xp=rank.xp,
+            accent=accent,
+            avatar=photo,
+        ),
     )
 
 
@@ -165,8 +218,31 @@ def route(bot, call):
     if action in VIEWS and not setup:
         bot.answer_callback_query(call.id)
         return report(bot, uid, prefs, action)
+    if action == "badges" and not setup:
+        bot.answer_callback_query(call.id)
+        return badges(bot, uid, prefs)
     if uid in config.VIEWER_IDS:
         return bot.answer_callback_query(call.id, tr("Только просмотр", "View only"))
+    if not setup and (
+        action == "style" or (key == "style" and arg in (*progress.THEMES, "icon", "photo"))
+    ):
+        bot.answer_callback_query(call.id)
+        if arg:
+            progress.style(uid, arg)
+        return show(bot, call.from_user, styling=True)
+    if not setup and action == "share":
+        rank = progress.read(uid, profiles.counts(uid))
+        image = cards.public_rank(
+            rank.level,
+            rank.xp,
+            len(rank.earned),
+            progress.THEMES[rank.theme][0],
+            prefs.language == "en",
+        )
+        if not image:
+            return bot.answer_callback_query(call.id, tr("Карточка недоступна", "Card unavailable"))
+        bot.answer_callback_query(call.id)
+        return bot.send_photo(uid, image)
     if action == "language" and not setup:
         bot.answer_callback_query(call.id)
         return render(
@@ -222,3 +298,55 @@ def route(bot, call):
     if setup:
         return dashboard.setup(bot, uid, "open")
     return show(bot, call.from_user)
+
+
+def badges(bot, uid, prefs):
+    tr = prefs.tr
+    rank = progress.read(uid, profiles.counts(uid))
+    lines = [
+        tr("⭐ <b>Мои значки</b>", "⭐ <b>My badges</b>")
+        + f" · {len(rank.earned)}/{len(progress.BADGES)}",
+        tr("Уровень ", "Level ") + str(rank.level) + f" · {rank.xp} XP",
+        tr("До следующего уровня", "Next level in") + f" · {100 - rank.xp % 100} XP",
+        "",
+    ]
+    for key, (ru, en, target) in progress.BADGES.items():
+        earned = key in rank.earned
+        lines.append(
+            ("✅ " if earned else "➖ ")
+            + tr(ru, en)
+            + ("" if earned else f" · {rank.values[key]}/{target}")
+        )
+    lines.extend(
+        [
+            "",
+            tr(
+                "+10 XP за день в боте по UTC. Каждый значок даёт +25 XP один раз.",
+                "+10 XP per active UTC day. Each badge gives +25 XP once.",
+            ),
+        ]
+    )
+    rows = []
+    if uid not in config.VIEWER_IDS:
+        lines.append(
+            tr(
+                "Карточка для пересылки содержит только уровень, XP и число значков.",
+                "The share card only shows level, XP and badge count.",
+            )
+        )
+        rows.append([(tr("📊 Получить карточку", "📊 Get share card"), "profile:share")])
+    rows.append(footer(prefs))
+    return render(
+        bot,
+        uid,
+        "\n".join(lines),
+        keyboard(*rows, back=None),
+        banner="stats",
+        cover=cards.public_rank(
+            rank.level,
+            rank.xp,
+            len(rank.earned),
+            progress.THEMES[rank.theme][0],
+            prefs.language == "en",
+        ),
+    )

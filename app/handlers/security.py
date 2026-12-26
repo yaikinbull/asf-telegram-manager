@@ -25,6 +25,7 @@ _SAFE = {
     "profile:month",
     "profile:last",
     "profile:records",
+    "profile:badges",
     "profile:previous_records",
     "setup:done",
     "view_status",

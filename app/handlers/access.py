@@ -6,6 +6,7 @@ from app.handlers.common import remove, render
 from app.handlers.confirmation import invalidate
 from app.handlers.state import ADMIN_LOCKS, USER_WIZARD
 from app.services.asf_api import IPCError
+from app.services import progress
 
 
 def admin_only(bot, handler, *, callback=False):
@@ -46,6 +47,8 @@ def admin_only(bot, handler, *, callback=False):
                 if cleanup:
                     remove(bot, uid, event.message_id)
                 if security.allow(bot, uid, event, callback):
+                    with suppress(Exception):
+                        progress.visit(uid)
                     handler(bot, event)
             finally:
                 lock.release()

@@ -36,6 +36,14 @@ def initialize():
           next_summary REAL NOT NULL, notify_disconnect INTEGER NOT NULL DEFAULT 1,
           compact INTEGER NOT NULL DEFAULT 1
         );
+        CREATE TABLE IF NOT EXISTS profile_progress (
+          uid INTEGER PRIMARY KEY, last_day INTEGER NOT NULL DEFAULT -1,
+          days INTEGER NOT NULL DEFAULT 0, streak INTEGER NOT NULL DEFAULT 0,
+          theme TEXT NOT NULL DEFAULT 'lime', avatar INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS profile_badges (
+          uid INTEGER NOT NULL, badge TEXT NOT NULL, PRIMARY KEY(uid,badge)
+        );
         CREATE TABLE IF NOT EXISTS profiles (
           chat_id INTEGER PRIMARY KEY, language TEXT NOT NULL DEFAULT 'ru',
           utc_minutes INTEGER, shortcut TEXT NOT NULL DEFAULT 'month',
@@ -77,6 +85,19 @@ def initialize():
           id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL, label TEXT NOT NULL,
           members TEXT NOT NULL, UNIQUE(uid,label)
         );
+        CREATE TRIGGER IF NOT EXISTS badge_group AFTER INSERT ON account_groups
+        BEGIN
+          INSERT INTO profile_badges VALUES(NEW.uid,'group') ON CONFLICT DO NOTHING;
+        END;
+        CREATE TRIGGER IF NOT EXISTS badge_plan AFTER INSERT ON game_plans
+        BEGIN
+          INSERT INTO profile_badges VALUES(NEW.chat_id,'plan') ON CONFLICT DO NOTHING;
+        END;
+        CREATE TRIGGER IF NOT EXISTS badge_fan AFTER INSERT ON favorites
+        WHEN (SELECT count(*) FROM favorites WHERE chat_id=NEW.chat_id)>=5
+        BEGIN
+          INSERT INTO profile_badges VALUES(NEW.chat_id,'fan') ON CONFLICT DO NOTHING;
+        END;
         CREATE TABLE IF NOT EXISTS admin_log (
           id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL NOT NULL, uid INTEGER NOT NULL, action TEXT NOT NULL
         );
@@ -153,6 +174,17 @@ def initialize():
                     int(uid == OWNER_ID),
                 ),
             )
+        if not conn.execute("SELECT 1 FROM metadata WHERE key='initial_badges'").fetchone():
+            conn.execute(
+                "INSERT OR IGNORE INTO profile_badges SELECT uid,'group' FROM account_groups"
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO profile_badges SELECT chat_id,'plan' FROM game_plans"
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO profile_badges SELECT chat_id,'fan' FROM favorites GROUP BY chat_id HAVING count(*)>=5"
+            )
+            conn.execute("INSERT INTO metadata VALUES('initial_badges','1')")
         # Select the new compact layout once, retaining subsequent user choices.
         if not conn.execute("SELECT 1 FROM metadata WHERE key='inline_panel'").fetchone():
             conn.execute("UPDATE settings SET compact=1")

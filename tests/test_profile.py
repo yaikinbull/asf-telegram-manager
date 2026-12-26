@@ -292,3 +292,82 @@ def test_profile_images_and_fallback(store, monkeypatch):
             assert picture.size == cards.SIZE and picture.format == "JPEG"
     monkeypatch.setattr(cards, "Image", None)
     assert profile() is None and cards.month(data, prefs) is None
+
+
+def test_permanent_badges_and_utc_days(store, monkeypatch):
+    from app.services import progress, profiles
+
+    clock = Mock(return_value=100 * 86400)
+    monkeypatch.setattr(progress, "time", NS(time=clock))
+
+    def rank():
+        return progress.read(1, profiles.counts(1))
+
+    assert rank().xp == 35
+    profiles.change(1, "utc_minutes", -720)
+    progress._seen.clear()
+    assert rank().xp == 35
+    with store.connection() as conn:
+        conn.execute("INSERT INTO account_groups(uid,label,members) VALUES(1,'team','[]')")
+        conn.execute(
+            "INSERT INTO game_plans(chat_id,bot_name,app_id,title) VALUES(1,'test','1','title')"
+        )
+        conn.executemany(
+            "INSERT INTO favorites(chat_id,app_id,title) VALUES(1,?,'demo')",
+            [(i,) for i in range(6)],
+        )
+        for table in ("favorites", "game_plans", "account_groups"):
+            conn.execute("DELETE FROM " + table)
+    for day in range(101, 107):
+        clock.return_value = day * 86400
+        progress.visit(1)
+    clock.return_value = 110 * 86400
+    store.initialize()
+    result = rank()
+    assert result.values["week"] == 1 and "week" in result.earned
+    assert result.xp == 205 and result.level == 3
+    assert progress.read(2, (0, 0, 0)).xp == 35
+    for day in range(111, 133):
+        clock.return_value = day * 86400
+        progress.visit(1)
+    assert rank().earned == set(progress.BADGES)
+    assert rank().xp == 450
+
+
+def test_private_photo_and_public_card(store, monkeypatch):
+    from app.handlers import profile
+    from app.services import progress, cards
+    from io import BytesIO
+    from PIL import Image
+
+    bot = Mock()
+    image = BytesIO()
+    Image.new("RGB", (200, 200), "red").save(image, "JPEG")
+    bot.get_user_profile_photos.return_value.photos = [[NS(width=200, height=200, file_id="demo")]]
+    bot.get_file.return_value = NS(file_path="avatar", file_size=len(image.getvalue()))
+    bot.download_file.return_value = image.getvalue()
+    render = Mock()
+    monkeypatch.setattr(profile, "render", render)
+
+    def click(action):
+        profile.route(
+            bot, NS(data="profile:" + action, id="q", from_user=NS(id=1, first_name="Private"))
+        )
+
+    click("style:ice")
+    bot.get_user_profile_photos.assert_not_called()
+    click("style:photo")
+    click("style")
+    bot.download_file.assert_called_once()
+    store.initialize()
+    assert progress.read(1, (0, 0, 0)).theme == "ice"
+    click("share")
+    bot.send_photo.assert_called_once_with(
+        1, cards.public_rank(1, 35, 1, progress.THEMES["ice"][0], False)
+    )
+    click("style:icon")
+    assert 1 not in progress._avatars
+    bot.get_user_profile_photos.side_effect = TimeoutError()
+    click("style:photo")
+    assert "недоступно" in render.call_args.args[2]
+    click("style:icon")
