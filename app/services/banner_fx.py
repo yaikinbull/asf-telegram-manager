@@ -21,6 +21,44 @@ _slot = BoundedSemaphore(1)
 TIMING = {"snow": (150, 40), "sparks": (48, 80)}
 
 
+def rejected_media(exc):
+    """Only explicit media errors justify a new upload. Never retry a timeout."""
+    return exc.error_code == 400 and any(
+        word in exc.description.lower()
+        for word in (
+            "wrong file",
+            "invalid file",
+            "file_id_invalid",
+            "file reference",
+            "file_reference",
+            "file is too big",
+            "file must be non-empty",
+            "photo_invalid",
+            "photo_ext",
+            "animation_invalid",
+            "image_process",
+            "media_empty",
+            "media_invalid",
+            "failed to get http url content",
+        )
+    )
+
+
+def missing_panel(exc):
+    return exc.error_code == 400 and any(
+        word in exc.description.lower()
+        for word in (
+            "message to edit not found",
+            "message can't be edited",
+            "message_id_invalid",
+            "no media in the message",
+            "no text in the message",
+            "no caption in the message",
+            "message is not a media message",
+        )
+    )
+
+
 class Animation(bytes):
     name = "pulse.gif"
 

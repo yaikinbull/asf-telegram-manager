@@ -18,6 +18,9 @@ from app.keyboards.main_kb import cancel_wizard_keyboard, keyboard
 
 _expiry = {}
 slow_until = {}
+# A file_id can be reused across chats, but a caption edit is only safe on
+# the exact message that was last acknowledged by this bot.
+_attached = {}
 
 
 def current(uid):
@@ -27,6 +30,7 @@ def current(uid):
 
 
 def remember(uid, mid):
+    _attached.pop(uid, None)
     _save_panel(uid, mid, None)
 
 
@@ -75,9 +79,31 @@ def _photo(path):
     return path.open("rb")
 
 
+def _track(bot, uid, mid, path):
+    if isinstance(path, banner_fx.MenuMedia) and path.key:
+        _attached[uid] = (bot, mid, path.key)
+    else:
+        _attached.pop(uid, None)
+
+
 def _edit(bot, uid, mid, path, text, markup):
     try:
-        if path:
+        if (
+            isinstance(path, banner_fx.MenuMedia)
+            and path.key
+            and _attached.get(uid) == (bot, mid, path.key)
+        ):
+            # A separate header on a long message has no caption or keyboard.
+            if text or markup:
+                bot.edit_message_caption(
+                    caption=text,
+                    parse_mode="HTML",
+                    chat_id=uid,
+                    message_id=mid,
+                    reply_markup=markup,
+                )
+        elif path:
+            _attached.pop(uid, None)
             with _photo(path) as photo:
                 kind = (
                     InputMediaAnimation
@@ -90,12 +116,20 @@ def _edit(bot, uid, mid, path, text, markup):
                 )
                 if isinstance(path, banner_fx.MenuMedia):
                     path.remember(result)
+                _track(bot, uid, mid, path)
         else:
+            if _attached.get(uid, (None, None))[1] == mid:
+                _attached.pop(uid, None)
             bot.edit_message_text(text=text, chat_id=uid, message_id=mid, reply_markup=markup)
     except Exception as exc:
         detail = str(exc).lower()
         if "message is not modified" in detail:
+            if path:
+                _track(bot, uid, mid, path)
             return True
+        _attached.pop(uid, None)
+        if isinstance(exc, ApiTelegramException) and banner_fx.missing_panel(exc):
+            return False
         if any(
             reason in detail
             for reason in (
@@ -141,7 +175,7 @@ def render(bot, uid, text, reply_markup=None, *, replace=False, banner="home", c
                         slow_until[uid] = monotonic() + 300
                     return result
                 except ApiTelegramException as exc:
-                    if exc.error_code != 400:
+                    if not banner_fx.rejected_media(exc):
                         raise
                     if not animation.cached:
                         break
@@ -150,29 +184,27 @@ def render(bot, uid, text, reply_markup=None, *, replace=False, banner="home", c
             try:
                 return _render(*args, photo if photo.media else cover)
             except ApiTelegramException as exc:
-                if not photo.cached or exc.error_code != 400:
+                if not photo.cached or not banner_fx.rejected_media(exc):
                     raise
                 photo.refresh()
                 return _render(*args, photo)
         except ApiTelegramException as exc:
-            if (
-                not cover
-                or split
-                or exc.error_code != 400
-                or not any(
-                    word in exc.description.lower()
-                    for word in ("photo", "image_process", "media_empty")
-                )
-            ):
+            if not banner_fx.rejected_media(exc):
                 raise
-            return _render(*args, None)
+            if cover and not split:
+                try:
+                    return _render(*args, None)
+                except ApiTelegramException as fallback:
+                    if not banner_fx.rejected_media(fallback):
+                        raise
+            return _render(*args, False)
 
     return deliver(send, text, reply_markup, uid=uid)
 
 
 def _render(bot, uid, mid, old_header, text, reply_markup, replace, banner, split, cover):
     path = ASSETS / (banner + ".jpg")
-    if not path.is_file():
+    if cover is False or not path.is_file():
         path = None
     if cover and (not split or isinstance(cover, banner_fx.MenuMedia)):
         path = cover
@@ -223,6 +255,7 @@ def _render(bot, uid, mid, old_header, text, reply_markup, replace, banner, spli
                 remove(bot, uid, header)
             raise
     _save_panel(uid, sent.message_id, header)
+    _track(bot, uid, header or sent.message_id, path)
     move_panel(uid, mid, sent.message_id, reset=replace)
     cancel_expiry(uid)
     for old in (mid, old_header):
@@ -274,6 +307,7 @@ def rescue(bot, uid):
         reply_markup=main_keyboard(uid),
     )
     _save_panel(uid, sent.message_id, None)
+    _attached.pop(uid, None)
     cancel_expiry(uid)
     move_panel(uid, old, sent.message_id, reset=True)
     for mid in (old, header):

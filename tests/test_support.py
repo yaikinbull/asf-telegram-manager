@@ -36,7 +36,6 @@ def desk(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "test.db")
     monkeypatch.setattr(db, "GOALS_FILE", tmp_path / "none")
     monkeypatch.setattr(demo, "_sessions", OrderedDict())
-    monkeypatch.setattr(demo, "_photos", {})
     monkeypatch.setattr(confirmation, "_pending", {})
     monkeypatch.setattr(security, "_sessions", {})
     monkeypatch.setattr(security, "alert", Mock())
@@ -165,7 +164,7 @@ def test_private_owner_preview_and_reply(desk, monkeypatch):
     assert desk.service.pending() == 0
     send("/support")
     tap("demo:ticket:1")
-    assert "Открой &lt;Игры&gt;" in bot.edit_message_media.call_args.kwargs["media"].caption
+    assert "Открой &lt;Игры&gt;" in bot.edit_message_caption.call_args.kwargs["caption"]
 
 
 def test_withdrawal_invalidates_preview_and_reply_survives_timeout(desk):

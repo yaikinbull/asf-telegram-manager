@@ -19,7 +19,7 @@ from app.database import db
 from app.emoji import deliver, pack_link
 from app.handlers import cabinet, support
 from app.keyboards.main_kb import keyboard
-from app.services import audience, cards
+from app.services import audience, banner_fx, cards
 from app.services.progress import THEMES
 
 TTL = audience.SESSION_SECONDS
@@ -42,13 +42,13 @@ HOME = ("🏠 Главная", "home")
 _lock = Lock()
 _sessions = OrderedDict()
 _busy = set()
-_photos = {}
 
 
 @dataclass
 class Session:
     last: float = 0
     mid: int = 0
+    attached: tuple = ()
     allowed: set = field(default_factory=set)
     theme: str = "lime"
     selected: int = 0
@@ -309,44 +309,59 @@ def artwork(title, theme, details):
 def _render(bot, user, state, action, now, after_render):
     uid = user.id
     cache_key, text, kb = panel(state, action, now, user, after_render)
-    art = artwork(*cache_key)
 
     def send(body, markup):
-        if not art:
-            if state.mid:
-                return bot.edit_message_text(
-                    body, chat_id=uid, message_id=state.mid, reply_markup=markup
-                )
-            return bot.send_message(uid, body, reply_markup=markup)
-
-        def photo(source):
-            if state.mid:
-                return bot.edit_message_media(
-                    media=InputMediaPhoto(source, caption=body, parse_mode="HTML"),
-                    chat_id=uid,
-                    message_id=state.mid,
-                    reply_markup=markup,
-                )
-            return bot.send_photo(uid, source, caption=body, reply_markup=markup)
-
-        cached = _photos.get(cache_key)
-        try:
-            sent = photo(cached or art)
-        except ApiTelegramException as exc:
-            if not cached or exc.error_code != 400 or "file" not in exc.description.lower():
-                raise
-            sent = photo(art)
-        sizes = getattr(sent, "photo", None)
-        if isinstance(sizes, list) and sizes:
-            _photos[cache_key] = sizes[-1].file_id
-        return sent
+        if state.mid and state.attached == cache_key:
+            return bot.edit_message_caption(
+                caption=body,
+                chat_id=uid,
+                message_id=state.mid,
+                parse_mode="HTML",
+                reply_markup=markup,
+            )
+        art = artwork(*cache_key)
+        if art:
+            media = banner_fx.MenuMedia(bot, art)
+            while True:
+                try:
+                    if state.mid:
+                        result = bot.edit_message_media(
+                            media=InputMediaPhoto(media.media, caption=body, parse_mode="HTML"),
+                            chat_id=uid,
+                            message_id=state.mid,
+                            reply_markup=markup,
+                        )
+                    else:
+                        result = bot.send_photo(uid, media.media, caption=body, reply_markup=markup)
+                    media.remember(result)
+                    state.attached = cache_key
+                    return result
+                except ApiTelegramException as exc:
+                    if not banner_fx.rejected_media(exc):
+                        raise
+                    if not media.cached:
+                        break
+                    media.refresh()
+        # A rejected image should never prevent access to the menu.
+        if state.mid and state.attached:
+            state.mid = 0
+        state.attached = ()
+        if state.mid:
+            return bot.edit_message_text(
+                body, chat_id=uid, message_id=state.mid, reply_markup=markup
+            )
+        return bot.send_message(uid, body, reply_markup=markup)
 
     try:
         sent = deliver(send, text, kb, theme=state.theme)
     except ApiTelegramException as exc:
         if state.mid and "message is not modified" in exc.description.lower():
             return
-        raise
+        if not state.mid or not banner_fx.missing_panel(exc):
+            raise
+        state.mid = 0
+        state.attached = ()
+        sent = deliver(send, text, kb, theme=state.theme)
     if not state.mid:
         state.mid = sent.message_id
 
@@ -395,8 +410,10 @@ def dispatch(bot, event, callback):
             action = "draft"
         if uid in _busy or (old and now - old.last < 0.35 and action != "draft"):
             error = "Подождите секунду"
-        elif callback and not read and (
-            not old or old.mid != event.message.message_id or action not in old.allowed
+        elif (
+            callback
+            and not read
+            and (not old or old.mid != event.message.message_id or action not in old.allowed)
         ):
             error = "Откройте демо заново через /demo"
         else:
@@ -465,6 +482,9 @@ def dispatch(bot, event, callback):
             with suppress(Exception):
                 bot.delete_message(uid, old.mid)
     except Exception as exc:
+        if old:
+            # An ambiguous transport failure may have changed the attachment.
+            old.attached = ()
         logging.getLogger("asf_manager").warning("Demo panel failed (%s)", type(exc).__name__)
     finally:
         with _lock:

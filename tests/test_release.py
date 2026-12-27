@@ -566,7 +566,9 @@ def test_reuse_animation(isolated, monkeypatch):
     monkeypatch.setattr(banner_fx, "animate", encode)
     render(bot, 1, "A", cover=b"1")
     render(bot, 1, "B", cover=b"1")
-    assert bot.edit_message_media.call_args.kwargs["media"].media == "first"
+    bot.edit_message_media.assert_not_called()
+    assert bot.edit_message_caption.call_args.kwargs["caption"] == "B"
+    assert bot.edit_message_caption.call_args.kwargs["message_id"] == 18
     assert encode.call_count == 1
     bot.edit_message_media.return_value.animation.file_id = "second"
     render(bot, 1, "C", cover=b"2")
@@ -793,3 +795,41 @@ def test_motion_buttons_only(isolated):
         "recover:1",
     ):
         assert emoji.motion_button("tools:" + action)
+
+
+def test_media_ids_survive_restart_and_style_error_keeps_cache(isolated, monkeypatch):
+    from app.handlers import common
+    from app.services import banner_fx
+    from telebot.apihelper import ApiTelegramException
+
+    bot = Mock(token="123:test")
+    bot.send_animation.return_value.message_id = 18
+    bot.send_animation.return_value.animation.file_id = "fresh"
+    encode = Mock(return_value=banner_fx.Animation(b"gif"))
+    monkeypatch.setattr(banner_fx, "animate", encode)
+    monkeypatch.setattr(common, "_attached", {})
+    with isolated.connection() as conn:
+        conn.execute("UPDATE settings SET banner_fx='snow' WHERE chat_id=1")
+    common.render(bot, 1, "Первое", cover=b"same")
+    common._attached.clear()
+    isolated.initialize()
+    bad_style = ApiTelegramException(
+        "editMessageMedia", None, {"error_code": 400, "description": "BUTTON_STYLE_INVALID"}
+    )
+    bot.edit_message_media.side_effect = [bad_style, True]
+    common.render(bot, 1, "Второе", cover=b"same")
+    assert bot.edit_message_media.call_count == 2
+    assert all(
+        call.kwargs["media"].media == "fresh" for call in bot.edit_message_media.call_args_list
+    )
+    encode.assert_called_once()
+    common.render(bot, 1, "Третье", cover=b"same")
+    assert bot.edit_message_caption.call_args.kwargs["caption"] == "Третье"
+    bot.edit_message_caption.side_effect = TimeoutError()
+    with pytest.raises(TimeoutError):
+        common.render(bot, 1, "Четвёртое", cover=b"same")
+    bot.send_animation.assert_called_once()
+    bot.send_photo.assert_not_called()
+    bot.edit_message_media.side_effect = None
+    common.render(bot, 1, "Пятое", cover=b"same")
+    assert bot.edit_message_media.call_count == 3

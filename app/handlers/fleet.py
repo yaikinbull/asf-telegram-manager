@@ -38,13 +38,16 @@ HEADINGS = {
 def show(bot, uid, mid=None, mode="status", page=0, query=None):
     if mode not in HEADINGS:
         return
+    # Explicit status / reset requests need fresh data. Paging an unfiltered
+    # list also resolves to an empty query, but should use the current snapshot.
+    refresh = mid is None or query == ""
     if query == "" and mid is not None:
         _search.pop((uid, mid), None)
     if query is None:
         query = _search.get((uid, mid), "")
     options = db.settings()[uid]
     try:
-        result = fetch_bots(refresh=mid is None or query == "")
+        result = fetch_bots(refresh=refresh)
     except IPCError as exc:
         if mode == "status":
             if mid is None:

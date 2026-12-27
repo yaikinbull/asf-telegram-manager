@@ -1,5 +1,6 @@
 import html
 import time
+from concurrent.futures import Future
 from threading import Lock
 
 import requests
@@ -51,21 +52,39 @@ def _request(method, url, timeout, **kwargs):
 _display_lock = Lock()
 _display = None
 _epoch = 0
+_flight = None
 
 
 def display_bots(refresh=False):
     """Short-lived read-only snapshot for navigation, never for command checks."""
-    global _display
+    global _display, _flight
     with _display_lock:
         if not refresh and _display and time.monotonic() < _display[0]:
             return _display[1]
         _display = None
         epoch = _epoch
-    result = fetch_bots()
-    with _display_lock:
-        if epoch == _epoch:
-            _display = time.monotonic() + 3, result
-    return result
+        # A command invalidates both the stored snapshot and any older fetch.
+        leader = _flight is None or _flight[0] != epoch
+        if leader:
+            _flight = (epoch, Future())
+        future = _flight[1]
+    if not leader:
+        return future.result()
+    try:
+        result = fetch_bots()
+        with _display_lock:
+            if epoch == _epoch:
+                _display = time.monotonic() + 3, result
+        future.set_result(result)
+        return result
+    except BaseException as exc:
+        # Release all current readers, including on shutdown. Do not cache failures.
+        future.set_exception(exc)
+        raise
+    finally:
+        with _display_lock:
+            if _flight and _flight[1] is future:
+                _flight = None
 
 
 def execute(cmd):

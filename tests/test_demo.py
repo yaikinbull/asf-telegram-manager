@@ -25,7 +25,6 @@ def guest(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "PULSE_EMOJI", True)
     monkeypatch.setattr(access, "ADMIN_IDS", (1, 2))
     monkeypatch.setattr(demo, "_sessions", OrderedDict())
-    monkeypatch.setattr(demo, "_photos", {})
     clock = Mock(return_value=100)
     monkeypatch.setattr(demo, "monotonic", clock)
     trap = Mock(side_effect=AssertionError("Real service used from demo"))
@@ -643,3 +642,52 @@ def test_alert_after_guest_render_failure(guest, launch, monkeypatch):
     tap("demo:join:free")
     bot.send_message.assert_called_once()
     assert "Заявка сохранена" in bot.edit_message_media.call_args.kwargs["media"].caption
+
+
+def test_public_cover_uses_bot_scoped_file_after_restart(guest, analytics):
+    from app.handlers import demo
+    from telebot.apihelper import ApiTelegramException
+
+    bot = guest.bot
+    bot.token = "11:fixture"
+    guest.click("/help")
+    assert isinstance(bot.send_photo.call_args.args[1], bytes)
+    demo._sessions.clear()
+    guest.click("/help", uid=101)
+    assert bot.send_photo.call_args.args[1] == "public-cover"
+    bot.token = "12:other-bot"
+    guest.click("/help", uid=102)
+    assert isinstance(bot.send_photo.call_args.args[1], bytes)
+    stale = ApiTelegramException(
+        "sendPhoto", None, {"error_code": 400, "description": "wrong file identifier"}
+    )
+    bot.send_photo.side_effect = [stale, NS(message_id=7, photo=[NS(file_id="new-cover")])]
+    guest.click("/help", uid=103)
+    assert bot.send_photo.call_args_list[-2].args[1] == "public-cover"
+    assert isinstance(bot.send_photo.call_args.args[1], bytes)
+    bot.send_photo.side_effect = None
+    guest.click("/help", uid=104)
+    assert bot.send_photo.call_args.args[1] == "new-cover"
+
+
+def test_caption_only_lost_panel_and_ambiguous_network_failure(guest):
+    from telebot.apihelper import ApiTelegramException
+
+    bot = guest.bot
+    guest.click("/start")
+    guest.click("demo:home")
+    changed = bot.edit_message_media.call_count
+    guest.click("demo:home")
+    bot.edit_message_caption.assert_called_once()
+    assert bot.edit_message_media.call_count == changed
+    bot.edit_message_caption.side_effect = ApiTelegramException(
+        "editMessageCaption", None, {"error_code": 400, "description": "message to edit not found"}
+    )
+    bot.send_photo.return_value = NS(message_id=11, photo=[])
+    assert guest.click("demo:home").mid == 11
+    bot.delete_message.assert_called_with(100, 7)
+    bot.edit_message_caption.side_effect = TimeoutError()
+    guest.click("demo:home", mid=11)
+    assert bot.send_photo.call_count == 2
+    guest.click("demo:home", mid=11)
+    assert bot.edit_message_media.call_count == changed + 1

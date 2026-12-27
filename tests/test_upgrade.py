@@ -336,3 +336,65 @@ def test_finance_flow(isolated, monkeypatch):
     send("gem")
     assert "&lt;Gem&gt;" in panel.call_args.args[2]
     assert "+₽20.00" in panel.call_args.args[2]
+
+
+def test_display_overlap_and_command_during_read(isolated, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from app.services import asf_api
+
+    first_started, resume = Event(), Event()
+
+    def fetch():
+        if not first_started.is_set():
+            first_started.set()
+            assert resume.wait(5)
+            return {"before": {}}
+        return {"after": {}}
+
+    monkeypatch.setattr(asf_api, "_display", None)
+    monkeypatch.setattr(asf_api, "_flight", None)
+    monkeypatch.setattr(asf_api, "fetch_bots", Mock(side_effect=fetch))
+    monkeypatch.setattr(asf_api, "_request", Mock(return_value={"Result": "OK"}))
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        first = pool.submit(asf_api.display_bots)
+        assert first_started.wait(5)
+        shared = asf_api._flight[1]
+        joined = Event()
+        original_result = shared.result
+
+        def wait_for_result():
+            joined.set()
+            return original_result()
+
+        monkeypatch.setattr(shared, "result", wait_for_result)
+        second = pool.submit(asf_api.display_bots, True)
+        assert joined.wait(5)
+        assert asf_api.fetch_bots.call_count == 1
+        asf_api.execute("status")
+        assert "after" in asf_api.display_bots()
+        resume.set()
+        assert first.result() == second.result()
+        assert "after" in asf_api.display_bots()
+        assert asf_api.fetch_bots.call_count == 2
+
+    asf_api.fetch_bots.side_effect = [asf_api.Unreachable("offline"), {"back": {}}]
+    with pytest.raises(asf_api.Unreachable):
+        asf_api.display_bots(refresh=True)
+    assert "back" in asf_api.display_bots()
+
+
+def test_paging_does_not_refresh_a_hundred_bots_each_time(isolated, monkeypatch):
+    from app.handlers import fleet
+    from app.services import asf_api
+
+    monkeypatch.setattr(asf_api, "_display", None)
+    fetch = Mock(return_value={f"Bot_{i}": {} for i in range(120)})
+    monkeypatch.setattr(asf_api, "fetch_bots", fetch)
+    monkeypatch.setattr(fleet, "safe_edit", Mock())
+    monkeypatch.setattr(fleet, "_search", {})
+    for page in range(12):
+        fleet.show(Mock(), 1, 42, page=page)
+    fetch.assert_called_once()
+    fleet.show(Mock(), 1, 42, query="")
+    assert fetch.call_count == 2
