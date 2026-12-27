@@ -45,6 +45,13 @@ def initialize():
           day INTEGER NOT NULL, action TEXT NOT NULL, hits INTEGER NOT NULL,
           PRIMARY KEY(day,action)
         );
+        CREATE TABLE IF NOT EXISTS demo_support (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL,
+          created INTEGER NOT NULL, question TEXT NOT NULL, answer TEXT, answered INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS demo_support_user ON demo_support(uid,created);
+        CREATE UNIQUE INDEX IF NOT EXISTS demo_support_open ON demo_support(uid)
+          WHERE question<>'' AND answer IS NULL;
         CREATE TABLE IF NOT EXISTS demo_waitlist (
           id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL UNIQUE,
           username TEXT NOT NULL, plan TEXT NOT NULL, created INTEGER NOT NULL,

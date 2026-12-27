@@ -23,7 +23,7 @@ def handle_callbacks(bot, call):
     data = call.data or ""
     uid = call.from_user.id
     # Notifications live outside the current panel. Only allow the read-only shortcut.
-    if re.fullmatch(r"owner:open:[1-9][0-9]{0,17}", data):
+    if re.fullmatch(r"owner:(?:open|ticket):[1-9][0-9]{0,17}", data):
         from app.handlers import owner
 
         if uid == config.OWNER_ID and config.PUBLIC_DEMO:

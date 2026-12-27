@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from secrets import token_hex
 from time import monotonic
 
@@ -15,7 +16,7 @@ def invalidate(uid):
     _pending.pop(uid, None)
 
 
-def ask(bot, uid, prompt, action, *, cover=None, danger=False, audit=None):
+def ask(bot, uid, prompt, action, *, cover=None, danger=False, audit=None, farm_action=True):
     token = token_hex(12)
     sent = render(
         bot,
@@ -25,7 +26,7 @@ def ask(bot, uid, prompt, action, *, cover=None, danger=False, audit=None):
         banner="confirm",
         cover=cover,
     )
-    _pending[uid] = (sent.message_id, token, monotonic() + 300, action, audit)
+    _pending[uid] = (sent.message_id, token, monotonic() + 300, action, audit, farm_action)
 
 
 def resolve(bot, call):
@@ -51,7 +52,8 @@ def resolve(bot, call):
         banner="confirm",
     )
     if not cancel:
-        with changes:
+        # Support replies do not touch ASF, so Telegram I/O must not delay farm timers.
+        with changes if item[5] else nullcontext():
             if item[4]:
                 db.audit(uid, "Подтверждено · " + item[4])
             item[3]()

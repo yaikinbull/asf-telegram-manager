@@ -14,6 +14,10 @@ def process_wizard(bot, message):
     state = USER_WIZARD[chat_id]
     mode = state.get("mode", "add_bot")
 
+    if mode == "support":
+        from app.handlers import inbox
+
+        return inbox.preview(bot, chat_id, state["number"], text)
     if mode == "finance":
         from app.handlers.finance import process
 

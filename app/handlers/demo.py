@@ -16,7 +16,7 @@ from telebot.types import InputMediaPhoto
 from app import config
 from app.database import db
 from app.emoji import deliver, pack_link
-from app.handlers import cabinet
+from app.handlers import cabinet, support
 from app.keyboards.main_kb import keyboard
 from app.services import audience, cards
 from app.services.progress import THEMES
@@ -27,6 +27,7 @@ COMMANDS = {
     "/start": "home",
     "/demo": "home",
     "/cabinet": "cabinet",
+    "/support": "support",
     "/tariffs": "tariffs",
     "/help": "help",
     "/status": "accounts",
@@ -54,6 +55,8 @@ class Session:
     playing: list = field(default_factory=lambda: [True, True, False])
     timers: list = field(default_factory=lambda: [0, 0, 0])
     alerts: bool = True
+    composing: bool = False
+    draft: str = field(default="", repr=False)
 
     def expire(self, now):
         for i, end in enumerate(self.timers):
@@ -81,7 +84,7 @@ def preview(event, callback):
     if callback:
         return (event.data or "").startswith("demo:")
     return (
-        command(event) in ("/demo", "/cabinet", "/tariffs")
+        command(event) in ("/demo", "/cabinet", "/tariffs", "/support")
         or (event.text or "").strip() == "/start demo"
         or campaign(event) is not None
     )
@@ -120,7 +123,12 @@ def panel(state, action, now, user, after_render):
 
     back = "home"
     active = sum(state.playing)
-    if key in cabinet.ACTIONS:
+    if key not in support.ACTIONS:
+        state.composing = False
+        state.draft = ""
+    if key in support.ACTIONS:
+        title, body, rows, back = support.screen(user, state, action, after_render)
+    elif key in cabinet.ACTIONS:
         title, body, rows, back = cabinet.screen(user, action, after_render)
     elif action == "welcome":
         title = "Быстрый старт"
@@ -249,7 +257,7 @@ def panel(state, action, now, user, after_render):
             "Откройте «Аккаунты», выберите игру и таймер на минуту. Обновите экран, чтобы увидеть остановку.\n\n"
             "Игры и таймеры демо сбрасываются после 30 минут бездействия или перезапуска. Доступа к настоящей ферме нет.\n\n/cabinet — ваша заявка\n/tariffs — сравнение тарифов. Сброс демо не отменяет заявку."
         )
-        rows = [[("🤖 Выбрать аккаунт", "accounts")]]
+        rows = [[("🤖 Выбрать аккаунт", "accounts")], [("📖 Поддержка", "support")]]
     else:
         raise ValueError("Invalid demo action")
     if action not in ("home", "welcome"):
@@ -265,7 +273,7 @@ def panel(state, action, now, user, after_render):
         details = (active,)
     elif action == "account":
         details = (state.playing[i], GAMES[state.games[i]])
-    prefix = "🎛 <b>" if key in cabinet.ACTIONS else "🎛 <b>Демо · "
+    prefix = "🎛 <b>" if key in cabinet.ACTIONS or key in support.ACTIONS else "🎛 <b>Демо · "
     return (title, state.theme, details), prefix + title + "</b>\n\n" + body, kb
 
 
@@ -288,6 +296,8 @@ def artwork(title, theme, details):
         )
     if title in ("Тарифы", "Личный кабинет", "Лист ожидания") or title.startswith("PULSE "):
         return cards.launch(title, accent)
+    if title == support.TITLE:
+        return cards.support(accent)
     if title == "Профиль":
         return cards.public_rank(4, 375, 5, accent, False, sample=True)
     return cards.demo(title, accent)
@@ -366,8 +376,6 @@ def dispatch(bot, event, callback):
     uid = event.from_user.id
     now = monotonic()
     action = event.data if callback else COMMANDS.get(command(event))
-    if not callback and not action:
-        return
     error = None
     with _lock:
         while _sessions and next(iter(_sessions.values())).last + TTL <= now:
@@ -375,7 +383,11 @@ def dispatch(bot, event, callback):
         old = _sessions.get(uid)
         if old and old.last + TTL <= now:
             old = None
-        if uid in _busy or (old and now - old.last < 0.35):
+        if not callback and not action:
+            if not old or not old.composing or (event.text or "").lstrip().startswith("/"):
+                return
+            action = "draft"
+        if uid in _busy or (old and now - old.last < 0.35 and action != "draft"):
             error = "Подождите секунду"
         elif callback and (
             not old or old.mid != event.message.message_id or action not in old.allowed
@@ -412,6 +424,8 @@ def dispatch(bot, event, callback):
         if action == "reset":
             state = Session(mid=state.mid)
             action = "home"
+        if action == "draft":
+            state.draft = (event.text or "").strip()
         if not callback:
             state.mid = 0
         _render(bot, event.from_user, state, action, now, after_render)
@@ -434,7 +448,7 @@ def dispatch(bot, event, callback):
                 logging.getLogger("asf_manager").warning(
                     "Demo counters unavailable (%s)", type(exc).__name__
                 )
-        if not callback:
+        if not callback and action != "draft":
             try:
                 notify_visit(bot, event.from_user)
             except Exception as exc:
@@ -450,10 +464,10 @@ def dispatch(bot, event, callback):
         with _lock:
             _busy.discard(uid)
         # A committed request survives even if Telegram failed to redraw the guest panel.
-        for entry in after_render:
+        for notify, item in after_render:
             try:
-                cabinet.notify_request(bot, entry)
+                notify(bot, item)
             except Exception as exc:
                 logging.getLogger("asf_manager").warning(
-                    "Waitlist alert failed (%s)", type(exc).__name__
+                    "Guest alert failed (%s)", type(exc).__name__
                 )

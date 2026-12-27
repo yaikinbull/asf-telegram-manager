@@ -5,7 +5,7 @@ import re
 from app import config
 from app.handlers.common import render
 from app.keyboards.main_kb import keyboard
-from app.services import audience, waitlist
+from app.services import audience, waitlist, support
 
 
 def show(bot, uid, days=7, section="overview"):
@@ -14,6 +14,7 @@ def show(bot, uid, days=7, section="overview"):
     totals, trend, ranked = audience.report(days)
     guests = totals["guests"]
     pending = waitlist.pending()
+    unanswered = support.pending()
     period = "Сегодня" if days == 1 else f"{days} дней"
     lines = [
         "📊 <b>Панель владельца · демо</b>",
@@ -80,6 +81,7 @@ def show(bot, uid, days=7, section="overview"):
                     "owner:list:all:0",
                 ),
             ],
+            [("📬 Поддержка" + (f" · {unanswered}" if unanswered else ""), "owner:desk:open:0")],
             back="settings",
         ),
         banner="stats",
@@ -238,6 +240,10 @@ def route(bot, call):
     if uid != config.OWNER_ID or not config.PUBLIC_DEMO:
         return bot.answer_callback_query(call.id, "Недоступно")
     data = call.data
+    if data.startswith(("owner:ticket:", "owner:desk:")):
+        from app.handlers import inbox
+
+        return inbox.route(bot, call)
     opened = re.fullmatch(r"owner:open:([1-9][0-9]{0,17})", data)
     if opened:
         bot.answer_callback_query(call.id)

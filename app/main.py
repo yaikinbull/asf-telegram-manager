@@ -11,7 +11,7 @@ from app.database import db
 from app.handlers.access import admin_only
 from app.handlers.callbacks import handle_callbacks
 from app.handlers.start import handle_message
-from app.services import audience, inventory, backups, recap
+from app.services import audience, inventory, backups, recap, support
 from app.services.logging_setup import setup_logging
 from app.services.monitor import monitor_asf, notify
 from app.services.releases import maintain
@@ -34,6 +34,7 @@ def maintenance(bot, stop, log):
         today = int(time.time() // 86400)
         if today != cleaned_day:
             try:
+                support.prune()
                 audience.prune()
                 cleaned_day = today
             except Exception:
@@ -59,6 +60,7 @@ def maintenance(bot, stop, log):
 def main():
     log = setup_logging()
     db.initialize()
+    support.prune()
     log.info("Database ready, %d pending timers", len(db.pending()))
     telebot.logger.addFilter(safe_log)
     bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML")
@@ -103,6 +105,7 @@ def main():
                         preview,
                         types.BotCommand("cabinet", "Личный кабинет и заявка"),
                         types.BotCommand("tariffs", "Сравнить тарифы"),
+                        types.BotCommand("support", "Вопросы и поддержка"),
                         types.BotCommand("help", "Помощь"),
                     ]
                 )

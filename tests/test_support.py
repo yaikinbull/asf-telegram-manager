@@ -1,0 +1,249 @@
+"""Private support conversations exercised through the real Telegram routing and SQLite."""
+
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace as NS
+from unittest.mock import Mock
+
+import pytest
+
+
+@pytest.fixture
+def desk(tmp_path, monkeypatch):
+    for key, value in {
+        "BASE_DIR": str(tmp_path),
+        "BOT_TOKEN": "1:test",
+        "ADMIN_IDS": "1,2",
+        "ASF_IPC_PASSWORD": "fixture",
+    }.items():
+        monkeypatch.setenv(key, value)
+    from app import config
+    from app.database import db
+    from app.handlers import access, callbacks, common, confirmation, demo, security, start, state
+    from app.services import support
+
+    for key, value in {
+        "PUBLIC_DEMO": True,
+        "DEMO_ANALYTICS": False,
+        "DEMO_VISIT_ALERTS": False,
+        "OWNER_ID": 1,
+        "ADMIN_IDS": (1, 2),
+        "PANEL_PIN_HASH": "",
+        "VIEWER_IDS": (),
+    }.items():
+        monkeypatch.setattr(config, key, value)
+    monkeypatch.setattr(access, "ADMIN_IDS", (1, 2))
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(db, "GOALS_FILE", tmp_path / "none")
+    monkeypatch.setattr(demo, "_sessions", OrderedDict())
+    monkeypatch.setattr(demo, "_photos", {})
+    monkeypatch.setattr(confirmation, "_pending", {})
+    monkeypatch.setattr(security, "_sessions", {})
+    monkeypatch.setattr(security, "alert", Mock())
+    db.initialize()
+    common.remember(1, 55)
+    common.remember(2, 55)
+    clock = Mock(return_value=100000)
+    monkeypatch.setattr(demo, "monotonic", clock)
+    monkeypatch.setattr(support, "time", NS(time=clock))
+    bot = Mock()
+    bot.send_photo.return_value = NS(message_id=7, photo=[])
+    bot.send_message.return_value = NS(message_id=909)
+    message = access.admin_only(bot, start.handle_message)
+    callback = access.admin_only(bot, callbacks.handle_callbacks, callback=True)
+
+    def send(text, uid=100, *, click=False, mid=None):
+        clock.return_value += 1
+        user = NS(id=uid)
+        msg = NS(
+            from_user=user,
+            text=text,
+            chat=NS(id=uid, type="private"),
+            message_id=mid or (55 if uid in (1, 2) else 7),
+        )
+        if click:
+            before = bot.answer_callback_query.call_count
+            callback(NS(id="click", from_user=user, message=msg, data=text))
+            assert bot.answer_callback_query.call_count == before + 1
+        else:
+            message(msg)
+        return demo._sessions.get(uid)
+
+    def tap(data, uid=100, mid=None):
+        return send(data, uid, click=True, mid=mid)
+
+    def question(text, uid=100):
+        send("/support", uid)
+        tap("demo:write", uid)
+        draft = send(text, uid)
+        return next(v for v in draft.allowed if v.startswith("demo:post:"))
+
+    yield NS(bot=bot, send=send, tap=tap, question=question, service=support, clock=clock)
+    state.USER_WIZARD.pop(1, None)
+
+
+def test_draft_consent_and_no_text_in_alert(desk):
+    from app.database import db
+    from app.handlers import demo
+
+    send, tap, bot = desk.send, desk.tap, desk.bot
+    assert send("Сообщение без запроса") is None
+    assert "demo:support" in send("/cabinet").allowed
+    assert "demo:faq:price" in tap("demo:support").allowed
+    assert "demo:support" in tap("demo:faq:price").allowed
+    old = desk.question("Не отправлять")
+    tap("demo:write")
+    draft = send("Привет <b>тест</b> & _ 💚")
+    fresh = next(v for v in draft.allowed if v.startswith("demo:post:"))
+    assert fresh != old
+    assert "&lt;b&gt;тест&lt;/b&gt; &amp;" in bot.send_photo.call_args.kwargs["caption"]
+    tap(old)
+    tap(fresh, mid=888)
+    tap(fresh, uid=101)
+    assert not desk.service.history(100)
+    bot.send_message.assert_not_called()
+    tap(fresh)
+    tap(fresh)
+    bot.send_message.assert_called_once()
+    alert = bot.send_message.call_args
+    assert alert.args[0] == 1 and "Привет" not in alert.args[1] and "100" not in alert.args[1]
+    assert alert.kwargs["reply_markup"].keyboard[0][0].callback_data == "owner:ticket:1"
+    assert desk.service.pending() == 1
+    assert not desk.service.get(1, uid=101)
+    demo._sessions.clear()
+    db.initialize()
+    assert "demo:ticket:1" in send("/support").allowed
+    assert "demo:write" not in send("/support").allowed
+    assert "demo:ticket:1" not in send("/support", uid=101).allowed
+    tap("demo:delete_ticket:1", uid=101)
+    assert desk.service.pending() == 1
+    tap("demo:ticket:1")
+    tap("demo:erase:1")
+    tap("demo:delete_ticket:1")
+    assert not desk.service.history(100)
+    with db.connection() as conn:
+        assert conn.execute("SELECT question FROM demo_support").fetchone()[0] == ""
+        assert conn.execute("SELECT count(*) FROM demo_activity").fetchone()[0] == 0
+
+
+def test_private_owner_preview_and_reply(desk, monkeypatch):
+    from app import config
+    from app.handlers import confirmation, security, state
+
+    send, tap, bot = desk.send, desk.tap, desk.bot
+    assert "demo:write" not in send("/support", uid=1).allowed
+    tap(desk.question("Где мои <игры>?"))
+    monkeypatch.setattr(config, "PANEL_PIN_HASH", "test")
+    monkeypatch.setattr(security, "panel", Mock())
+    tap("owner:ticket:1", uid=1, mid=909)
+    security.panel.assert_called_once()
+    monkeypatch.setattr(config, "PANEL_PIN_HASH", "")
+    bot.reset_mock()
+    tap("owner:ticket:1", uid=2, mid=909)
+    tap("owner:desk:write:1", uid=2)
+    assert not state.USER_WIZARD.get(2)
+    bot.edit_message_media.assert_not_called()
+    send("/owner", uid=1)
+    assert any(
+        b.callback_data == "owner:desk:open:0"
+        for row in bot.edit_message_media.call_args.kwargs["reply_markup"].keyboard
+        for b in row
+    )
+    tap("owner:desk:open:0", uid=1)
+    tap("owner:ticket:1", uid=1, mid=909)
+    assert "Где мои &lt;игры&gt;?" in bot.edit_message_media.call_args.kwargs["media"].caption
+    tap("owner:desk:write:1", uid=1)
+    send("Открой <Игры> & проверь таймер", uid=1)
+    confirm = "confirm_" + confirmation._pending[1][1]
+    assert desk.service.pending() == 1
+    bot.send_message.assert_not_called()
+    tap(confirm, uid=1)
+    tap(confirm, uid=1)
+    bot.send_message.assert_called_once()
+    args = bot.send_message.call_args.args
+    assert args[0] == 100 and "&lt;Игры&gt; &amp;" in args[1]
+    assert desk.service.pending() == 0
+    send("/support")
+    tap("demo:ticket:1")
+    assert "Открой &lt;Игры&gt;" in bot.edit_message_media.call_args.kwargs["media"].caption
+
+
+def test_withdrawal_invalidates_preview_and_reply_survives_timeout(desk):
+    from app.handlers import confirmation
+
+    tap, bot, service = desk.tap, desk.bot, desk.service
+    number, _ = service.submit(100, "Какая цена?")
+    tap(f"owner:desk:price:{number}", uid=1)
+    confirm = "confirm_" + confirmation._pending[1][1]
+    service.remove(100, number)
+    tap(confirm, uid=1)
+    bot.send_message.assert_not_called()
+    number, _ = service.submit(100, "Цена тарифа?")
+    tap(f"owner:desk:price:{number}", uid=1)
+    confirm = "confirm_" + confirmation._pending[1][1]
+    bot.send_message.side_effect = TimeoutError()
+    tap(confirm, uid=1)
+    tap(confirm, uid=1)
+    bot.send_message.assert_called_once()
+    assert "бесплатны" in service.get(number, uid=100)["answer"]
+    assert service.page(True, 0)[3] == 1
+
+
+def test_draft_validation_and_abandonment(desk):
+    send, tap = desk.send, desk.tap
+    send("/support")
+    tap("demo:write")
+    for value in ("🙂" * 176, "shared_secret = test", "Пароль: test", "123456"):
+        draft = send(value)
+        assert draft.composing and not draft.draft
+        assert value not in desk.bot.send_photo.call_args.kwargs["caption"]
+    assert not send("/start").composing
+    send("Игнорировать")
+    assert not desk.service.pending()
+    assert not desk.bot.send_message.called
+
+
+def test_concurrency_quota_and_cleanup(desk):
+    service = desk.service
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        rows = list(pool.map(lambda _: service.submit(100, "Есть вопрос"), range(10)))
+        numbers = [n for n, _ in rows if n]
+        assert len(numbers) == 1
+        replies = list(pool.map(lambda _: service.answer(1, numbers[0], "Ответ принят"), range(10)))
+        assert replies.count(100) == 1
+    with pytest.raises(ValueError):
+        service.answer(2, numbers[0], "Другой ответ")
+    for _ in range(2):
+        number, _ = service.submit(100, "Второй вопрос")
+        service.remove(100, number)
+    assert service.submit(100, "Ещё вопрос")[0] is None
+    desk.clock.return_value += service.DAY
+    service.prune()
+    for uid in range(100, 107):
+        assert service.submit(uid, "Как это работает?")[0]
+    assert service.page(False, 100)[1:] == (1, 2, 7)
+    assert len(service.history(100)) == 2
+    desk.clock.return_value += service.RETENTION
+    service.prune()
+    assert not service.history(100)
+    assert service.pending() == 0
+
+
+def test_mute_and_cancel(desk):
+    from app.database import db
+    from app.handlers import confirmation
+
+    tap, bot, service = desk.tap, desk.bot, desk.service
+    tap("owner:desk:alerts:0:open:0", uid=2)
+    assert service.alerts_enabled()
+    tap("owner:desk:alerts:0:open:0", uid=1)
+    db.initialize()
+    assert not service.alerts_enabled()
+    tap(desk.question("Нужен ли аккаунт?"))
+    bot.send_message.assert_not_called()
+    tap("owner:desk:steam:1", uid=1)
+    confirm = "confirm_" + confirmation._pending[1][1]
+    tap("confirm_cancel", uid=1)
+    tap(confirm, uid=1)
+    assert service.pending() == 1
+    bot.send_message.assert_not_called()

@@ -394,3 +394,25 @@ def launch(title, accent):
         return _jpeg(im, "launch")
     except (OSError, ValueError, RuntimeError):
         return None
+
+
+def support(accent):
+    """Two overlapping dialogue bubbles in the guest's colour theme."""
+    if Image is None:
+        return None
+    try:
+        im = Image.new("RGB", SIZE, INK)
+        d = _header(im, "ПОМОЩЬ", "FAQ")
+        _text(d, 40, 196, "Поддержка", 66, WHITE, 521)
+        _text(d, 43, 278, "Вопросы и ответы", 33, accent, 525)
+        d.rounded_rectangle((591, 138, 821, 274), 34, fill=RULE)
+        d.polygon([(627, 268), (627, 309), (682, 268)], fill=RULE)
+        for y, end in [(178, 774), (209, 674)]:
+            d.rounded_rectangle((627, y, end, y + 9), 4, fill=MUTED)
+        d.rounded_rectangle((686, 209, 910, 337), 34, fill=accent)
+        d.polygon([(819, 331), (874, 372), (874, 331)], fill=accent)
+        for x in (751, 798, 845):
+            d.ellipse((x - 11, 262, x + 11, 284), fill=INK)
+        return _jpeg(im, "support")
+    except (OSError, ValueError, RuntimeError):
+        return None

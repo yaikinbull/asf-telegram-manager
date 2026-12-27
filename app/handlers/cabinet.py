@@ -33,6 +33,7 @@ def _account(user, entry, notice):
     else:
         body.append("Выберите интересующий тариф, чтобы попасть в лист ожидания.")
         rows.append([("⭐ Сравнить тарифы", "tariffs")])
+    rows.append([("📖 Поддержка", "support")])
     if notice:
         body.extend(["", notice])
     return "Личный кабинет", "\n".join(body), rows, "home"
@@ -93,7 +94,7 @@ def screen(user, action, after_render):
         if key == "join" and not preview:
             entry = waitlist.join(user, arg)
             if entry["created_now"]:
-                after_render.append(entry)
+                after_render.append((notify_request, entry))
             return _account(user, entry, "Заявка сохранена.")
         if key == "withdraw" and not preview:
             waitlist.withdraw(user.id, int(arg))

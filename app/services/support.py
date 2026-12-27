@@ -1,0 +1,141 @@
+"""Private, one-question tickets. No Steam data or analytics are required."""
+
+import re
+import time
+
+from app import config
+from app.database import db
+
+DAY = 86400
+RETENTION = 30 * DAY
+PAGE = 5
+LIMIT = 350
+# Best-effort guard against accidentally pasting a token, maFile or login code.
+_SECRET = re.compile(
+    r"\b\d{6,12}:[\w-]{25,}|shared_secret|identity_secret|refresh_token|"
+    r"(?:password|пароль|steamguard|bot_token|api_key)\s*[:=]\s*\S|"
+    r"^(?:\d{4,8}|[A-Z0-9]{5})$"
+)
+
+
+def validate(text):
+    if not text.strip() or len(text.encode("utf-16-le")) > LIMIT * 2:
+        return f"Нужен текст до {LIMIT} знаков. Эмодзи могут занимать два знака."
+    if _SECRET.search(text) or _SECRET.search(text.lower()):
+        return "Похоже на код или секрет. Уберите его из сообщения и попробуйте снова."
+    return ""
+
+
+def prune():
+    now = int(time.time())
+    with db.connection() as conn:
+        conn.execute(
+            """DELETE FROM demo_support WHERE coalesce(answered,created)<=?
+               OR (question='' AND created<=?)""",
+            (now - RETENTION, now - DAY),
+        )
+
+
+def submit(uid, question):
+    if not config.PUBLIC_DEMO or uid in config.ADMIN_IDS or validate(question):
+        raise ValueError("Invalid support request")
+    now = int(time.time())
+    with db.connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute(
+            "SELECT 1 FROM demo_support WHERE uid=? AND answer IS NULL AND question<>''", (uid,)
+        ).fetchone():
+            return None, "У вас уже есть открытый вопрос."
+        count = conn.execute(
+            "SELECT count(*) FROM demo_support WHERE uid=? AND created>?", (uid, now - DAY)
+        ).fetchone()[0]
+        if count >= 3:
+            return None, "За последние 24 часа вы уже отправили три обращения. Попробуйте позже."
+        number = conn.execute(
+            "INSERT INTO demo_support(uid,created,question) VALUES(?,?,?)", (uid, now, question)
+        ).lastrowid
+    return number, ""
+
+
+def history(uid):
+    with db.connection() as conn:
+        return conn.execute(
+            """SELECT id,answer IS NULL AS pending FROM demo_support
+               WHERE uid=? AND question<>'' ORDER BY id DESC""",
+            (uid,),
+        ).fetchall()
+
+
+def get(number, *, uid):
+    with db.connection() as conn:
+        return conn.execute(
+            """SELECT * FROM demo_support WHERE id=? AND question<>''
+               AND (uid=? OR ?=?)""",
+            (number, uid, uid, config.OWNER_ID),
+        ).fetchone()
+
+
+def remove(uid, number):
+    # Keep only a rate-limit marker for the remainder of the first 24 hours.
+    with db.connection() as conn:
+        conn.execute(
+            """UPDATE demo_support SET question='',answer=NULL,answered=NULL
+               WHERE id=? AND uid=?""",
+            (number, uid),
+        )
+        conn.execute(
+            "DELETE FROM demo_support WHERE id=? AND uid=? AND question='' AND created<=?",
+            (number, uid, int(time.time()) - DAY),
+        )
+
+
+def answer(owner, number, text):
+    if not config.PUBLIC_DEMO or owner != config.OWNER_ID or validate(text):
+        raise ValueError("Invalid support reply")
+    with db.connection() as conn:
+        changed = conn.execute(
+            """UPDATE demo_support SET answer=?, answered=?
+               WHERE id=? AND question<>'' AND answer IS NULL""",
+            (text, int(time.time()), number),
+        ).rowcount
+        if changed:
+            return conn.execute("SELECT uid FROM demo_support WHERE id=?", (number,)).fetchone()[0]
+    return None
+
+
+def alerts_enabled():
+    with db.connection() as conn:
+        row = conn.execute(
+            "SELECT value FROM metadata WHERE key=?", (f"support_alerts:{config.OWNER_ID}",)
+        ).fetchone()
+    return row is None or row[0] == "1"
+
+
+def set_alerts(enabled):
+    with db.connection() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO metadata VALUES(?,?)",
+            (f"support_alerts:{config.OWNER_ID}", "1" if enabled else "0"),
+        )
+
+
+def pending():
+    with db.connection() as conn:
+        return conn.execute(
+            "SELECT count(*) FROM demo_support WHERE question<>'' AND answer IS NULL"
+        ).fetchone()[0]
+
+
+def page(done, index):
+    with db.connection() as conn:
+        conn.execute("BEGIN")
+        condition = "answer IS NOT NULL" if done else "answer IS NULL"
+        order = "answered DESC,id DESC" if done else "id"
+        query = f"FROM demo_support WHERE question<>'' AND {condition}"
+        count = conn.execute("SELECT count(*) " + query).fetchone()[0]
+        pages = max(1, (count + PAGE - 1) // PAGE)
+        index = max(0, min(index, pages - 1))
+        rows = conn.execute(
+            f"SELECT id,created {query} ORDER BY {order} LIMIT ? OFFSET ?", (PAGE, index * PAGE)
+        ).fetchall()
+    return rows, index, pages, count
