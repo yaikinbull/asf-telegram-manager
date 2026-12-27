@@ -247,3 +247,69 @@ def test_mute_and_cancel(desk):
     tap(confirm, uid=1)
     assert service.pending() == 1
     bot.send_message.assert_not_called()
+
+
+def test_followup_ratings_and_reply_link_after_restart(desk):
+    from app.handlers import demo
+
+    s, tap, bot = desk.service, desk.tap, desk.bot
+    original, _ = s.submit(100, "Как открыть панель?")
+    assert not s.rate(100, original, True)
+    desk.clock.return_value += 120
+    s.answer(1, original, "Через /demo")
+    demo._sessions.clear()
+    assert "demo:follow:1" in tap("demo:read:1", mid=909).allowed
+    assert "demo:follow:1" not in tap("demo:read:1", uid=101, mid=909).allowed
+    assert not s.rate(101, original, True)
+    assert s.submit(101, "Чужой ответ", parent=original)[0] is None
+    tap("demo:vote:1:0")
+    assert s.metrics()["helpful"] == 0
+    tap("demo:vote:1:1")
+    assert s.metrics()["helpful"] == s.metrics()["ratings"] == 1
+    assert tap("demo:follow:1").composing
+    draft = desk.send("А как сбросить демо?")
+    tap(next(v for v in draft.allowed if v.startswith("demo:post:")))
+    assert s.get(2, uid=100)["parent_id"] == 1
+    assert s.metrics()["delay"] == 120
+    tap("owner:ticket:2", uid=1, mid=909)
+    kb = bot.edit_message_media.call_args.kwargs["reply_markup"]
+    assert any(b.callback_data == "owner:ticket:1" for row in kb.keyboard for b in row)
+    tap("owner:desk:metrics", uid=1)
+    assert "2 мин" in bot.edit_message_media.call_args.kwargs["media"].caption
+    assert "демо?" not in bot.edit_message_media.call_args.kwargs["media"].caption
+    s.remove(100, 1)
+    assert s.get(2, uid=100)["parent_id"] is None
+    assert s.metrics()["ratings"] == 0
+    assert not s.rate(100, 1, True)
+
+
+def test_failed_screen_update_does_not_repeat_a_committed_question(desk):
+    bot, service = desk.bot, desk.service
+    post = desk.question("Как включить демо?")
+    bot.edit_message_media.side_effect = TimeoutError()
+    bot.edit_message_caption.side_effect = TimeoutError()
+    desk.tap(post)
+    assert service.pending() == 1
+    service.answer(1, 1, "Отправьте /demo")
+    bot.edit_message_media.side_effect = None
+    bot.edit_message_caption.side_effect = None
+    desk.tap(post)
+    assert service.pending() == 0
+    assert len(service.history(100)) == 1
+    bot.send_message.assert_called_once()
+
+
+def test_preview_abandons_real_support_confirmation_and_text(desk):
+    from app.handlers import confirmation, state
+
+    number, _ = desk.service.submit(100, "Сколько стоит?")
+    desk.tap(f"owner:desk:price:{number}", uid=1)
+    old = "confirm_" + confirmation._pending[1][1]
+    desk.send("/demo", uid=1)
+    assert 1 not in confirmation._pending
+    desk.tap(old, uid=1)
+    assert desk.service.pending() == 1
+    desk.tap(f"owner:desk:write:{number}", uid=1)
+    assert 1 in state.USER_WIZARD
+    desk.send("/demo", uid=1)
+    assert 1 not in state.USER_WIZARD

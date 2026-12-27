@@ -26,8 +26,23 @@ def admin_only(bot, handler, *, callback=False):
             from app.handlers import demo
 
             # Never fall through to real handlers, even after a failed guest render.
-            if uid not in ADMIN_IDS or demo.preview(event, callback):
+            if uid not in ADMIN_IDS:
                 return demo.dispatch(bot, event, callback)
+            if demo.preview(event, callback):
+                # Leaving the real panel must also abandon any pending password,
+                # support reply or destructive action attached to that panel.
+                lock = ADMIN_LOCKS[uid]
+                if not lock.acquire(blocking=not callback):
+                    with suppress(Exception):
+                        bot.answer_callback_query(event.id, "Дождитесь завершения операции.")
+                    return
+                try:
+                    invalidate(uid)
+                    USER_WIZARD.pop(uid, None)
+                    security._keypads.pop(uid, None)
+                    return demo.dispatch(bot, event, callback)
+                finally:
+                    lock.release()
         if uid not in ADMIN_IDS or not message or message.chat.id != uid:
             if callback:
                 with suppress(Exception):

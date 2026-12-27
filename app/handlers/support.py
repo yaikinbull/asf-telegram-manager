@@ -31,7 +31,18 @@ FAQ = {
         ),
     ),
 }
-ACTIONS = {"support", "faq", "write", "draft", "post", "ticket", "erase", "delete_ticket"}
+ACTIONS = {
+    "support",
+    "faq",
+    "write",
+    "draft",
+    "post",
+    "ticket",
+    "erase",
+    "delete_ticket",
+    "vote",
+    "follow",
+}
 TITLE = "Поддержка"
 WRITE = ("✏️ Задать вопрос", "write")
 
@@ -73,7 +84,8 @@ def _home(uid, preview, notice=""):
 
 def _ticket(uid, number):
     item = support.get(number, uid=uid)
-    ids = [row["id"] for row in support.history(uid)]
+    history = support.history(uid)
+    ids = [row["id"] for row in history]
     if not item or number not in ids:
         return _home(uid, False, "Обращение уже удалено.")
     i = ids.index(number)
@@ -87,7 +99,20 @@ def _ticket(uid, number):
         nav.append(("← Новее", f"ticket:{ids[i - 1]}"))
     if i + 1 < len(ids):
         nav.append(("Старее →", f"ticket:{ids[i + 1]}"))
-    rows = [nav] if nav else []
+    rows = []
+    if item["answer"]:
+        rows.append(
+            [
+                (("✓ " if item["helpful"] == 1 else "") + "Помогло", f"vote:{number}:1"),
+                (("✓ " if item["helpful"] == 0 else "") + "Не помогло", f"vote:{number}:0"),
+            ]
+        )
+        if not history[0]["pending"]:
+            rows.append([("✏️ Уточнить ответ", f"follow:{number}")])
+    if item["parent_id"] in ids:
+        rows.append([(f"К вопросу №{item['parent_id']}", f"ticket:{item['parent_id']}")])
+    if nav:
+        rows.append(nav)
     rows.append([("🔄 Обновить", f"ticket:{number}"), ("Удалить", f"erase:{number}")])
     return TITLE, text, rows, "support"
 
@@ -98,12 +123,24 @@ def screen(user, state, action, after_render):
     draft = state.draft
     state.composing = False
     state.draft = ""
+    if key not in ("write", "draft", "post"):
+        state.parent = 0
     if key == "faq":
         label, text = FAQ[arg]
         return TITLE, f"<b>{label}</b>\n\n{text}", [[("⭐ Тарифы", "tariffs")]], "support"
     if uid in config.ADMIN_IDS:
         return _home(uid, True)
     try:
+        if key == "vote":
+            number, _, value = arg.partition(":")
+            support.rate(uid, int(number), value == "1")
+            return _ticket(uid, int(number))
+        if key == "follow":
+            parent = support.get(int(arg), uid=uid)
+            if not parent or not parent["answer"]:
+                return _home(uid, False, "Ответ уже недоступен.")
+            state.parent = int(arg)
+            key = "write"
         if key in ("write", "draft"):
             error = support.validate(draft) if key == "draft" else ""
             if key == "write" or error:
@@ -115,12 +152,21 @@ def screen(user, state, action, after_render):
                     "Ответ придёт в этот чат. Очищаем историю через 30 дней "
                     "после вопроса или ответа. Для доставки сохраняем Telegram ID. Можно удалить обращение раньше."
                 )
+                if state.parent:
+                    text = f"Уточнение к ответу №{state.parent}\n\n" + text
                 return TITLE, (error + "\n\n" if error else "") + text, [], "support"
             state.draft = draft
             rows = [[("✅ Отправить", "post:" + token_hex(8)), ("✏️ Изменить", "write")]]
-            return TITLE, "Отправить владельцу PULSE?\n\n" + literal(draft), rows, "support"
+            prefix = f"Уточнение к ответу №{state.parent}\n" if state.parent else ""
+            return (
+                TITLE,
+                prefix + "Отправить владельцу PULSE?\n\n" + literal(draft),
+                rows,
+                "support",
+            )
         if key == "post" and draft:
-            number, error = support.submit(uid, draft)
+            number, error = support.submit(uid, draft, parent=state.parent or None, submission=arg)
+            state.parent = 0
             if number:
                 after_render.append((notify_owner, number))
                 return _ticket(uid, number)

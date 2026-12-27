@@ -1,4 +1,4 @@
-"""Private, one-question tickets. No Steam data or analytics are required."""
+"""Private support tickets. Follow-ups reference the original without copying it."""
 
 import re
 import time
@@ -34,14 +34,34 @@ def prune():
                OR (question='' AND created<=?)""",
             (now - RETENTION, now - DAY),
         )
+        conn.execute(
+            """UPDATE demo_support SET parent_id=NULL WHERE parent_id IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM demo_support p WHERE p.id=demo_support.parent_id)"""
+        )
 
 
-def submit(uid, question):
+def submit(uid, question, *, parent=None, submission=None, language="ru"):
     if not config.PUBLIC_DEMO or uid in config.ADMIN_IDS or validate(question):
         raise ValueError("Invalid support request")
     now = int(time.time())
     with db.connection() as conn:
         conn.execute("BEGIN IMMEDIATE")
+        # A committed submission can outlive a failed Telegram panel edit.
+        if (
+            submission
+            and conn.execute(
+                "SELECT 1 FROM demo_support WHERE uid=? AND submission=?", (uid, submission)
+            ).fetchone()
+        ):
+            return None, "Вопрос уже отправлен."
+        if (
+            parent is not None
+            and not conn.execute(
+                "SELECT 1 FROM demo_support WHERE id=? AND uid=? AND answer IS NOT NULL",
+                (parent, uid),
+            ).fetchone()
+        ):
+            return None, "Предыдущий ответ больше недоступен."
         if conn.execute(
             "SELECT 1 FROM demo_support WHERE uid=? AND answer IS NULL AND question<>''", (uid,)
         ).fetchone():
@@ -52,7 +72,9 @@ def submit(uid, question):
         if count >= 3:
             return None, "За последние 24 часа вы уже отправили три обращения. Попробуйте позже."
         number = conn.execute(
-            "INSERT INTO demo_support(uid,created,question) VALUES(?,?,?)", (uid, now, question)
+            """INSERT INTO demo_support(uid,created,question,parent_id,submission,language)
+               VALUES(?,?,?,?,?,?)""",
+            (uid, now, question, parent, submission, "en" if language == "en" else "ru"),
         ).lastrowid
     return number, ""
 
@@ -75,18 +97,51 @@ def get(number, *, uid):
         ).fetchone()
 
 
-def remove(uid, number):
-    # Keep only a rate-limit marker for the remainder of the first 24 hours.
+def rate(uid, number, positive):
+    if uid in config.ADMIN_IDS or not config.PUBLIC_DEMO:
+        return False
     with db.connection() as conn:
-        conn.execute(
-            """UPDATE demo_support SET question='',answer=NULL,answered=NULL
-               WHERE id=? AND uid=?""",
-            (number, uid),
+        return bool(
+            conn.execute(
+                """UPDATE demo_support SET helpful=? WHERE id=? AND uid=?
+               AND question<>'' AND answer IS NOT NULL""",
+                (int(bool(positive)), number, uid),
+            ).rowcount
         )
-        conn.execute(
-            "DELETE FROM demo_support WHERE id=? AND uid=? AND question='' AND created<=?",
-            (number, uid, int(time.time()) - DAY),
-        )
+
+
+def scrub(conn, uid, number=None):
+    # Keep only a rate-limit marker for the remainder of the first 24 hours.
+    conn.execute(
+        "UPDATE demo_support SET parent_id=NULL WHERE uid=? AND (? IS NULL OR parent_id=?)",
+        (uid, number, number),
+    )
+    conn.execute(
+        """UPDATE demo_support SET question='',answer=NULL,answered=NULL,parent_id=NULL,
+           submission=NULL,helpful=NULL,language='ru'
+           WHERE uid=? AND (? IS NULL OR id=?)""",
+        (uid, number, number),
+    )
+    conn.execute(
+        "DELETE FROM demo_support WHERE uid=? AND question='' AND created<=?",
+        (uid, int(time.time()) - DAY),
+    )
+
+
+def remove(uid, number):
+    with db.connection() as conn:
+        scrub(conn, uid, number)
+
+
+def metrics():
+    with db.connection() as conn:
+        return conn.execute(
+            """SELECT count(*) AS total, count(answer) AS replied,
+               min(CASE WHEN answer IS NULL THEN created END) AS oldest,
+               avg(max(0,answered-created)) AS delay, count(helpful) AS ratings,
+               coalesce(sum(helpful),0) AS helpful
+               FROM demo_support WHERE question<>''"""
+        ).fetchone()
 
 
 def answer(owner, number, text):

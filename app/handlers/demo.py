@@ -1,6 +1,7 @@
 """Guest panel. Simulation is session-local; only explicit launch requests persist separately."""
 
 import logging
+import re
 from collections import OrderedDict
 from contextlib import suppress
 from copy import deepcopy
@@ -57,6 +58,7 @@ class Session:
     alerts: bool = True
     composing: bool = False
     draft: str = field(default="", repr=False)
+    parent: int = 0
 
     def expire(self, now):
         for i, end in enumerate(self.timers):
@@ -126,6 +128,7 @@ def panel(state, action, now, user, after_render):
     if key not in support.ACTIONS:
         state.composing = False
         state.draft = ""
+        state.parent = 0
     if key in support.ACTIONS:
         title, body, rows, back = support.screen(user, state, action, after_render)
     elif key in cabinet.ACTIONS:
@@ -376,6 +379,9 @@ def dispatch(bot, event, callback):
     uid = event.from_user.id
     now = monotonic()
     action = event.data if callback else COMMANDS.get(command(event))
+    # Reply notifications live outside the disposable menu. Only this read-only
+    # shortcut may be used without a session. The ticket is scoped to the guest.
+    read = callback and re.fullmatch(r"demo:read:([1-9][0-9]{0,17})", action or "")
     error = None
     with _lock:
         while _sessions and next(iter(_sessions.values())).last + TTL <= now:
@@ -389,7 +395,7 @@ def dispatch(bot, event, callback):
             action = "draft"
         if uid in _busy or (old and now - old.last < 0.35 and action != "draft"):
             error = "Подождите секунду"
-        elif callback and (
+        elif callback and not read and (
             not old or old.mid != event.message.message_id or action not in old.allowed
         ):
             error = "Откройте демо заново через /demo"
@@ -405,7 +411,7 @@ def dispatch(bot, event, callback):
         if callback:
             with suppress(Exception):
                 bot.answer_callback_query(event.id)
-            action = action[5:]
+            action = "ticket:" + read[1] if read else action[5:]
         state = deepcopy(old) if old else Session()
         guest = uid not in config.ADMIN_IDS
         if guest and not old:
@@ -426,7 +432,7 @@ def dispatch(bot, event, callback):
             action = "home"
         if action == "draft":
             state.draft = (event.text or "").strip()
-        if not callback:
+        if not callback or read:
             state.mid = 0
         _render(bot, event.from_user, state, action, now, after_render)
         with _lock:

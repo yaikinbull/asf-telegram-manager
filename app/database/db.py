@@ -169,6 +169,19 @@ def initialize():
         CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
         conn.execute("BEGIN IMMEDIATE")
+        support_columns = {r["name"] for r in conn.execute("PRAGMA table_info(demo_support)")}
+        for field, declaration in (
+            ("parent_id", "INTEGER"),
+            ("helpful", "INTEGER"),
+            ("submission", "TEXT"),
+            ("language", "TEXT NOT NULL DEFAULT 'ru'"),
+        ):
+            if field not in support_columns:
+                conn.execute(f"ALTER TABLE demo_support ADD COLUMN {field} {declaration}")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS support_submission "
+            "ON demo_support(uid,submission) WHERE submission IS NOT NULL"
+        )
         guest_columns = {r["name"] for r in conn.execute("PRAGMA table_info(demo_activity)")}
         if "source" not in guest_columns:
             conn.execute("ALTER TABLE demo_activity ADD COLUMN source TEXT NOT NULL DEFAULT ''")
