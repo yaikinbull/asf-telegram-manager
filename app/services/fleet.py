@@ -5,6 +5,7 @@ from pathlib import Path
 from app.config import ASF_CONFIG_DIR
 from app.formatting import b, c, escaped, it
 from app.services.games import GAMES
+from app.services import presence
 
 SIZE = 10
 TITLES = {aid: title for title, aid in GAMES.values() if aid != "0" and "," not in aid}
@@ -13,14 +14,14 @@ TITLES = {aid: title for title, aid in GAMES.values() if aid != "0" and "," not 
 def occupied(info):
     """ASF exposes IsPlayingPossible. Older bridges also report PlayingBlocked."""
     return bool(
-        info.get("IsConnectedAndLoggedOn")
+        presence.online(info)
         and (info.get("IsPlayingPossible") is False or info.get("PlayingBlocked"))
     )
 
 
 def flags(info):
     farmer = info.get("CardsFarmer") or {}
-    online = bool(info.get("IsConnectedAndLoggedOn"))
+    online = presence.online(info)
     paused = online and bool(
         farmer.get("Paused") or farmer.get("IsPaused") or info.get("Paused") or occupied(info)
     )
@@ -89,7 +90,9 @@ def status(result, names, compact):
             g.get("CardsRemaining", 0) for g in farmer.get("GamesToFarm") or []
         ) or farmer.get("CardsRemaining", 0)
         label = b(escaped(name, 70))
-        if not online:
+        if not online and info.get("KeepRunning") is True:
+            lines.append("⏳ " + label + " — Подключение к Steam")
+        elif not online:
             lines.append("🔴 " + label + ("" if compact else " — Не в сети (оффлайн / ждёт код)"))
         elif occupied(info):
             lines.append("⏸ " + label + " — Библиотека занята")

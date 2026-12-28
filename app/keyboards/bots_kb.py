@@ -43,9 +43,12 @@ def fleet_keyboard(mode, names, page, total, options, labels=None):
                 button("⏹ " + label, "account:stop:" + ident),
             )
         elif mode == "stealth":
+            mode_id = (labels or {}).get(name)
             kb.row(
-                button("👻 " + label, "account:Invisible:" + ident),
-                button("🟢 " + label, "account:Online:" + ident),
+                button(
+                    "👻 " + ("✓ " if mode_id == 7 else "") + label, "account:Invisible:" + ident
+                ),
+                button("🟢 " + ("✓ " if mode_id == 1 else "") + label, "account:Online:" + ident),
             )
         elif mode == "target":
             kb.row(button("🤖 " + label, "account:target:" + ident))
@@ -72,25 +75,37 @@ def filters(mode, page, options):
     )
 
 
-def account_keyboard(ident, online=True, paused=False, page=0, *, enabled=None):
+def account_keyboard(
+    ident, online=True, paused=False, page=0, *, enabled=None, running=None, stopping=False
+):
     def action(label, op):
         return label, "account:" + op + ":" + ident
 
-    return keyboard(
-        [
-            action("▶️ Продолжить", "resume") if paused else action("⏸ Пауза", "pause"),
-            action("⏹ Стоп", "stop") if online else action("▶️ Старт", "start"),
-        ],
-        [action("🎮 Игры", "target"), action("⏱ Таймер", "timer")],
-        [action("👻 Невидимка", "Invisible"), action("🟢 В сети", "Online")],
-        [("🔐 Guard · все", "2fa_refresh"), action("🔄 Обновить", "refresh")],
-        [
-            action("▶️ Включить автозапуск", "enable")
-            if enabled is False
-            else action("🔌 Офлайн до включения", "disable")
-        ],
-        back=f"page:status:{page}",
-    )
+    running = online if running is None else running
+    rows = []
+    if not stopping:
+        power = action("⏹ Стоп", "stop") if running else action("▶️ Старт", "start")
+        if online:
+            pause = action("▶️ Продолжить", "resume") if paused else action("⏸ Пауза", "pause")
+            rows.extend(
+                [
+                    [pause, power],
+                    [action("🎮 Игры", "target"), action("⏱ Таймер", "timer")],
+                    [action("👻 Невидимка", "Invisible"), action("🟢 В сети", "Online")],
+                ]
+            )
+        else:
+            rows.append([power])
+    rows.append([("🔐 Guard · все", "2fa_refresh"), action("🔄 Обновить", "refresh")])
+    if not stopping:
+        rows.append(
+            [
+                action("▶️ Включить автозапуск", "enable")
+                if enabled is False
+                else action("🔌 Офлайн до включения", "disable")
+            ]
+        )
+    return keyboard(*rows, back=f"page:status:{page}")
 
 
 def twofa_inline_keyboard(page=0, total=1):

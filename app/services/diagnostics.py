@@ -7,13 +7,13 @@ from concurrent.futures import ThreadPoolExecutor
 import requests
 
 from app.database import db
-from app.services import asf_api, backups, system_ops
+from app.services import asf_api, backups, presence, system_ops
 from app.services.fleet import occupied
 
 
 def ipc():
     accounts = asf_api.fetch_bots()
-    online = sum(bool(info.get("IsConnectedAndLoggedOn")) for info in accounts.values())
+    online = sum(presence.online(info) for info in accounts.values())
     busy = sum(occupied(info) for info in accounts.values())
     return f"{online}/{len(accounts)} в сети · занято {busy}"
 

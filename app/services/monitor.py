@@ -6,10 +6,9 @@ import time
 from app.config import ADMIN_IDS, OWNER_ID, START_TIME_FILE
 from app.database import db
 from app.emoji import deliver
-from app.formatting import b, c, escaped, it
+from app.formatting import b, c, escaped, it, timer_remaining
 from app.keyboards.main_kb import dashboard_inline_keyboard
-from app.services import plans, recovery, releases, sessions
-from app.services.accounts import update_idle_config
+from app.services import plans, playback, presence, recovery, releases, sessions
 from app.services.asf_api import IPCError, Rejected, Unreachable, execute, fetch_bots
 from app.services.fleet import select, status
 from app.services.storage import changes
@@ -45,7 +44,7 @@ def build_daily_summary(chat_id=OWNER_ID, result=None):
     timers_block = ""
     if goals:
         t_lines = [
-            f"• {escaped(g['bot'], 36)}: {escaped(g['title'], 42)} (осталось {max(0.0, (g['end_ts'] - time.time()) / 3600.0):.1f} ч.)"
+            f"• {escaped(g['bot'], 36)}: {escaped(g['title'], 42)} ({timer_remaining(g)})"
             for g in goals[:5]
             if "end_ts" in g
         ]
@@ -85,87 +84,143 @@ def notify(bot, uid, message, reply_markup=None):
     return True
 
 
+def _finish_game(goal, live, current):
+    result = playback.expire(goal, live, current)
+    if result.waiting:
+        if not goal["waiting"] or goal["targets"] != result.waiting:
+            db.defer_cleanup(goal, result.waiting)
+        if goal["waiting"] and not result.failed and not result.skipped:
+            return None
+    else:
+        db.finish(goal, "failed" if result.failed else "done")
+    title = "Таймер игры сработал!" if not goal["waiting"] else "Отложенная очистка Idle"
+    lines = [
+        "🏁 " + b(title),
+        "👤 Аккаунт: " + c(escaped(goal["bot"], 100)),
+        "🎮 Игра: " + b(escaped(goal["title"], 180)) + " (" + c(goal["app_id"]) + ")",
+    ]
+    if result.stopped:
+        lines.append(f"🛑 Команда остановки отправлена · {result.stopped}")
+    if result.cleaned:
+        lines.append(f"Убрано из Idle · {result.cleaned}")
+    if result.waiting:
+        lines.append(
+            f"⏳ Отложено · {len(result.waiting)}. Продолжу, когда это будет безопасно. "
+            "Остановленные аккаунты не запускаю."
+        )
+    if result.skipped:
+        lines.append(f"Пропущено из-за изменений или другого таймера · {result.skipped}")
+    if result.failed:
+        lines.append(f"⚠️ Проверьте доступность аккаунтов и конфигов · {result.failed}")
+    if len(lines) == 3:
+        lines.append("Сеанс уже завершён.")
+    return "\n".join(lines)
+
+
+def _expire_one(goal, live, current):
+    name = goal["bot"]
+    try:
+        if goal["action"] == "stop_game":
+            return _finish_game(goal, live, current)
+        if goal["action"] in ("start", "stop", "pause", "resume"):
+            execute(f"{goal['action']} {name}")
+            message = "✅ Таймер выполнен: " + c(html.escape(name))
+        elif goal["action"] == "restart" and name == "ASF":
+            # Never replay a restart when its response was lost.
+            db.finish(goal, "dispatched")
+            execute("restart")
+            message = "✅ Перезапуск ASF запрошен."
+        else:
+            raise ValueError("Unsupported timer")
+    except Rejected:
+        db.finish(goal, "failed")
+        return "⚠️ ASF отклонил команду таймера: " + c(html.escape(name))
+    except IPCError:
+        if goal["action"] != "restart":
+            raise
+        db.finish(goal, "unknown")
+        return "⚠️ Результат перезапуска ASF неизвестен. Проверьте статус."
+    except (ValueError, OSError, KeyError):
+        db.finish(goal, "failed")
+        return "⚠️ Не удалось выполнить таймер: " + c(html.escape(name))
+    db.finish(goal)
+    return message
+
+
 def expire_goals(bot, stop=None):
-    for goal in db.pending():
-        if goal["end_ts"] > time.time() or (stop and stop.is_set()):
-            break
-        uid = goal["chat_id"] if goal["chat_id"] in ADMIN_IDS else OWNER_ID
-        name, aid = goal["bot"], goal["app_id"]
+    messages = []
+    try:
+        # Read both the IPC state and outstanding work after any manual Stop has finished.
         with changes:
+            live = fetch_bots()
             current = db.pending()
-            if goal not in current:
-                continue
-            try:
-                if goal["action"] == "stop_game":
-                    if not any(
-                        g["bot"] == name
-                        and g["action"] == "stop_game"
-                        and g["end_ts"] > time.time()
-                        for g in current
-                    ):
-                        execute(f"play {name} 0")
-                    update_idle_config(name, aid, mode="remove")
-                    message = (
-                        "🏁 "
-                        + b("Таймер игры сработал!")
-                        + "\n👤 Аккаунт: "
-                        + c(html.escape(name))
-                        + "\n🎮 Игра: "
-                        + b(html.escape(goal["title"]))
-                        + f" ({c(aid)})\n🛑 Игра остановлена и убрана из Idle."
-                    )
-                elif goal["action"] in ("start", "stop", "pause", "resume"):
-                    execute(f"{goal['action']} {name}")
-                    message = "✅ Таймер выполнен: " + c(html.escape(name))
-                elif goal["action"] == "restart" and name == "ASF":
-                    # Never replay a restart when its response was lost.
-                    db.finish(goal, "dispatched")
-                    execute("restart")
-                    message = "✅ Перезапуск ASF запрошен."
-                else:
-                    raise ValueError("Unsupported timer")
-            except Rejected:
-                db.finish(goal, "failed")
-                message = "⚠️ ASF отклонил команду таймера: " + c(html.escape(name))
-            except IPCError:
-                if goal["action"] != "restart":
-                    raise
-                message = "⚠️ Результат перезапуска ASF неизвестен. Проверьте статус."
-                db.finish(goal, "unknown")
-            except (ValueError, OSError, KeyError):
-                db.finish(goal, "failed")
-                message = "⚠️ Не удалось выполнить таймер: " + c(html.escape(name))
-            else:
-                db.finish(goal)
-        log.info("Processed timer %s", goal["id"])
-        notify(bot, uid, message)
+            for goal in current:
+                if goal["end_ts"] > time.time() or (stop and stop.is_set()):
+                    break
+                message = _expire_one(goal, live, current)
+                if message:
+                    log.info("Processed timer %s", goal["id"])
+                    uid = goal["chat_id"] if goal["chat_id"] in ADMIN_IDS else OWNER_ID
+                    messages.append((uid, message))
+            return live
+    finally:
+        for uid, message in messages:
+            notify(bot, uid, message)
 
 
-def track_accounts(bot, states, result, settings):
+def track_accounts(bot, states, result, settings, sampled_at=None):
+    sampled_at = time.monotonic() if sampled_at is None else sampled_at
+    recheck = False
     alerts = {uid: [] for uid in settings}
     alerts.setdefault(OWNER_ID, [])
     for name, info in result.items():
-        connected = info.get("IsConnectedAndLoggedOn", False)
+        previous = states.get(name)
+        old_phase, deadline = (
+            previous[3:]
+            if previous and len(previous) == 5
+            else ("online" if previous and previous[0] else "offline", 0)
+        )
+        observation = presence.observe(name, info, (old_phase, deadline), sampled_at)
+        if observation is None:
+            recheck = True
+            continue
+        phase, deadline = observation
+        recheck |= bool(deadline)
+        connected = phase == "online"
         cf = info.get("CardsFarmer") or {}
         cards = sum(g.get("CardsRemaining", 0) for g in cf.get("GamesToFarm") or []) or cf.get(
             "CardsRemaining", 0
         )
         farming = cf.get("NowFarming", False)
-        previous = states.get(name)
-        states[name] = (connected, farming, cards)
+        states[name] = (connected, farming, cards, phase, deadline)
         if previous is None:
             continue
-        if previous[0] != connected:
-            message = (
-                "✅ " + b(f"Бот [{html.escape(name)}] снова в сети Steam.")
-                if connected
-                else "⚠️ " + b(f"Бот [{html.escape(name)}] отключился от Steam!")
-            )
+        if phase == "stopped" and old_phase != phase:
+            db.event("stopped", "Остановка в ASF", name)
+        elif connected and old_phase in ("stopped", "starting"):
+            db.event("started", "Запуск в ASF", name)
+        elif (connected and old_phase == "offline") or (
+            phase == "offline" and old_phase not in ("offline", "stopped")
+        ):
+            if connected:
+                message = "✅ " + b(f"Бот [{html.escape(name)}] снова в сети Steam.")
+            elif old_phase == "starting":
+                message = "⚠️ " + b(
+                    f"Бот [{html.escape(name)}] не подключился к Steam после запуска."
+                )
+            else:
+                message = "⚠️ " + b(f"Бот [{html.escape(name)}] отключился от Steam!")
             db.event("connected" if connected else "disconnected", message, name)
             for uid, options in settings.items():
                 if options["notify_disconnect"]:
                     alerts[uid].append(message)
-        if (previous[1] or previous[2] > 0) and not farming and cards == 0 and connected:
+        if (
+            previous[0]
+            and (previous[1] or previous[2] > 0)
+            and not farming
+            and cards == 0
+            and connected
+        ):
             message = (
                 "🎉 "
                 + b(f"Бот [{html.escape(name)}] закончил фармить карточки")
@@ -189,6 +244,7 @@ def track_accounts(bot, states, result, settings):
         if shown < len(lines):
             text += f"\nЕщё событий · {len(lines) - shown}. Откройте статус аккаунтов."
         notify(bot, uid, text)
+    return recheck
 
 
 def monitor_asf(bot, stop):
@@ -210,11 +266,10 @@ def monitor_asf(bot, stop):
             ]
             due = any(g["end_ts"] <= time.time() for g in db.pending())
             if offline or reports or due or plans.all_plans() or time.monotonic() >= next_check:
-                result = fetch_bots()
+                sampled_at = time.monotonic()
+                result = expire_goals(bot, stop) if due else fetch_bots()
                 failures = 0
                 next_check = time.monotonic() + 180
-                if due:
-                    expire_goals(bot, stop)
                 if offline:
                     message = "✅ " + b("Связь с ASF восстановлена!")
                     recovery.restored()
@@ -227,7 +282,9 @@ def monitor_asf(bot, stop):
                 retry = 15
                 plans.tick(result, lambda uid, msg: notify(bot, uid, msg), stop)
                 sessions.observe(result)
-                track_accounts(bot, states, result, settings)
+                if track_accounts(bot, states, result, settings, sampled_at):
+                    next_check = 0
+                    delay = presence.RECHECK
                 for uid in reports:
                     if notify(
                         bot,

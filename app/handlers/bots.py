@@ -6,15 +6,14 @@ from app.database import db
 from app.formatting import b, c, escaped
 from app.handlers import fleet
 from app.handlers.confirmation import ask
-from app.services import accounts, asf_api
+from app.services import accounts, asf_api, presence, visibility
 from app.handlers.common import render, safe_edit
-from app.handlers.state import USER_WIZARD
+from app.handlers.state import TARGET_BOT, USER_WIZARD
 from app.keyboards.bots_kb import (
-    account_keyboard,
     key,
     twofa_inline_keyboard,
 )
-from app.keyboards.main_kb import main_keyboard
+from app.keyboards.main_kb import keyboard, main_keyboard
 from app.keyboards.system_kb import sys_inline_keyboard
 from app.services.accounts import get_master_steamid, listed_bots
 from app.services.asf_api import IPCError, execute, send_asf_command, display_bots
@@ -42,6 +41,11 @@ def power(bot, call):
         return _power_result(bot, chat_id, target_b, act == "start")
     if target_b != "ASF":
         try:
+            info = asf_api.fetch_bots().get(target_b)
+            if not presence.online(info):
+                return bot.answer_callback_query(
+                    call.id, "Дождитесь входа в Steam.", show_alert=True
+                )
             execute(f"{act} {target_b}")
         except IPCError as exc:
             return bot.answer_callback_query(call.id, str(exc), show_alert=True)
@@ -63,28 +67,74 @@ def stealth_menu(bot, call):
     fleet.show(bot, chat_id, msg_id, "stealth", query="")
 
 
+def _visibility_skipped(skipped):
+    labels = {
+        "offline": "Нет подключения к Steam",
+        "occupied": "Библиотека занята",
+        "disabled": "Автозапуск выключен",
+        "same": "Уже выбран этот режим",
+        "pending": "Настройки ASF и файла расходятся",
+        "changed": "Конфиг изменился после запроса",
+        "unavailable": "Конфиг недоступен или некорректен",
+        "missing": "Нет в ASF",
+    }
+    return "".join(f"\n{label} · {skipped[key]}" for key, label in labels.items() if skipped[key])
+
+
 def stealth(bot, call):
-    chat_id, msg_id = call.message.chat.id, call.message.message_id
-    data = call.data
-    target_b, mode = data[3:].rsplit("_", 1)
-    if mode not in ("Invisible", "Online") or (
-        target_b != "ASF" and target_b not in listed_bots() and target_b not in display_bots()
-    ):
+    uid = call.from_user.id
+    target, _, mode = call.data[3:].rpartition("_")
+    if mode not in visibility.MODES or not target:
         return bot.answer_callback_query(call.id, "Недопустимый статус или аккаунт.")
-    label = "Невидимка" if mode == "Invisible" else "В сети"
-    bot.answer_callback_query(call.id, f"{target_b}: {label}"[:190])
-    db.audit(chat_id, f"Запрос видимости · {target_b[:64]} · {label}")
-    res = send_asf_command(f"status {target_b} {mode}")
-    safe_edit(
+    bot.answer_callback_query(call.id, "Проверяю видимость…")
+    bulk = target == "ASF"
+    label = visibility.LABELS[visibility.MODES[mode]]
+    heading = "👻 <b>Видимость в Steam · " + label + "</b>\n"
+    if not bulk:
+        heading += "🤖 " + escaped(target, 100) + "\n"
+    check = "stealth_menu" if bulk else "account:refresh:" + key(target)
+    buttons = keyboard([("🔄 Обновить", check)], back="view_sys" if bulk else "view_status")
+
+    def result(body):
+        return render(bot, uid, heading + "\n" + body, buttons, banner="account")
+
+    try:
+        plan = visibility.prepare(target, mode)
+    except IPCError as exc:
+        return result("⚠️ " + str(exc))
+    if not plan.targets:
+        body = "Изменений нет." + _visibility_skipped(plan.skipped)
+        if not bulk and plan.skipped["offline"]:
+            body += "\n\nДля подключения откройте аккаунт и нажмите «Старт»."
+        return result(body)
+
+    def apply():
+        try:
+            saved, skipped = visibility.apply(plan)
+        except IPCError as exc:
+            return result("⚠️ " + str(exc))
+        body = f"Сохранено · {saved} из {len(plan.targets)}" if saved else "Изменений нет."
+        body += _visibility_skipped(skipped)
+        if saved:
+            body += "\n\nASF перечитает настройки. Нажмите «Обновить», чтобы проверить режим."
+        return result(body)
+
+    count = len(plan.targets)
+    body = f"Изменить видимость для аккаунтов · {count}?" if bulk else "Изменить видимость?"
+    body += _visibility_skipped(plan.skipped)
+    body += (
+        "\n\nИзменится только OnlineStatus. ASF переподключит выбранные аккаунты. "
+        "Игра может ненадолго прерваться."
+    )
+    if mode == "Invisible":
+        body += "\n\nНевидимка скрывает присутствие от друзей. Для выхода из Steam нажмите «Стоп» в карточке аккаунта."
+    return ask(
         bot,
-        chat_id,
-        msg_id,
-        "👻 "
-        + b(f"Статус [{html.escape(target_b)}] → {label}:")
-        + "\n"
-        + c(escaped(html.unescape(res), 3200)),
-        account_keyboard(key(target_b)) if target_b != "ASF" else sys_inline_keyboard(),
-        banner="account",
+        uid,
+        heading + "\n" + body,
+        apply,
+        danger=bulk,
+        audit=f"Видимость · {label} · {target[:64]} · {count}",
     )
 
 
@@ -113,7 +163,7 @@ def process_account(bot, message, chat_id, text, state):
     step = state["step"]
     if step == "name":
         clean_name = "".join(ch for ch in text if ch.isalnum() or ch in "_-")
-        if not clean_name or clean_name.upper() == "ASF":
+        if not clean_name or clean_name.upper() in ("ASF", "IPC"):
             render(
                 bot,
                 chat_id,
@@ -187,9 +237,17 @@ def process_account(bot, message, chat_id, text, state):
 
 def _power_result(bot, uid, name, running, *, persistent=False):
     notice = ("Автозапуск " + ("включён." if running else "выключен.") + "\n") if persistent else ""
+    for panel in list(TARGET_BOT):
+        if panel[0] == uid:
+            TARGET_BOT.pop(panel, None)
     try:
         with changes:
             snapshot = asf_api.set_running(name, running)
+            presence.changed(snapshot, running)
+            if not running:
+                stopped = {n for n, info in snapshot.items() if asf_api.power_matches(info, False)}
+                if stopped:
+                    db.discard_cleanup(stopped, session_only=True)
     except IPCError as exc:
         return render(
             bot,

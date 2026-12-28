@@ -528,13 +528,11 @@ def test_game_stop_disambiguates_idle_and_sign_out(isolated, monkeypatch):
     ask = Mock()
     monkeypatch.setattr(games, "ask", ask)
     monkeypatch.setattr(games, "TARGET_BOT", {(1, 7): "ASF"})
-    monkeypatch.setattr(games, "execute", Mock())
-    monkeypatch.setattr(games, "update_idle_config", Mock())
+    monkeypatch.setattr(games.playback, "play", Mock())
     games.play_game(Mock(), call("game_stop"))
     prompt = ask.call_args.args[2]
     assert "всех аккаунтов" in prompt and "Офлайн до включения" in prompt
-    games.execute.assert_not_called()
-    games.update_idle_config.assert_not_called()
+    games.playback.play.assert_not_called()
 
 
 def test_ipc_stop_without_directory_permission(isolated, monkeypatch):

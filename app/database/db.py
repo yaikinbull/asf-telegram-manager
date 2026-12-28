@@ -181,6 +181,8 @@ def initialize():
         CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
         conn.execute("BEGIN IMMEDIATE")
+        if "targets" not in {r["name"] for r in conn.execute("PRAGMA table_info(timers)")}:
+            conn.execute("ALTER TABLE timers ADD COLUMN targets TEXT")
         support_columns = {r["name"] for r in conn.execute("PRAGMA table_info(demo_support)")}
         for field, declaration in (
             ("parent_id", "INTEGER"),
@@ -277,10 +279,20 @@ def _schedule(conn, uid, goal):
     when = float(goal["end_ts"])
     if not math.isfinite(when):
         raise ValueError("Invalid deadline")
+    names = goal.get("targets")
+    if names is not None and (not isinstance(names, dict) or not names):
+        raise ValueError("Invalid timer target")
     conn.execute(
-        """INSERT OR REPLACE INTO timers(chat_id,bot_name,action,execute_at,app_id,title)
-                    VALUES(?,?,'stop_game',?,?,?)""",
-        (uid, goal["bot"], when, str(goal["app_id"]), goal["title"]),
+        """INSERT OR REPLACE INTO timers(chat_id,bot_name,action,execute_at,app_id,title,targets)
+                    VALUES(?,?,'stop_game',?,?,?,?)""",
+        (
+            uid,
+            goal["bot"],
+            when,
+            str(goal["app_id"]),
+            goal["title"],
+            json.dumps(names) if names else None,
+        ),
     )
 
 
@@ -291,17 +303,59 @@ def schedule(uid, goal):
 
 def pending():
     with connection() as conn:
+        rows = conn.execute("""SELECT id,chat_id,bot_name AS bot,
+            action,execute_at AS end_ts,app_id,title,targets,status='waiting' AS waiting
+            FROM timers WHERE status IN ('pending','waiting') ORDER BY execute_at,id""")
         return [
-            dict(row)
-            for row in conn.execute("""SELECT id,chat_id,bot_name AS bot,
-            action,execute_at AS end_ts,app_id,title FROM timers
-            WHERE status='pending' ORDER BY execute_at,id""")
+            dict(row, targets=json.loads(row["targets"]) if row["targets"] else None)
+            for row in rows
         ]
+
+
+def applies_to(goal, name):
+    """NULL denotes a legacy timer whose original members were never recorded."""
+    if goal.get("targets") is not None:
+        return name in goal["targets"]
+    return goal["bot"] in ("ASF", name)
+
+
+def defer_cleanup(goal, targets):
+    """Only these accounts remain. File versions protect later edits from stale timers."""
+    if not targets:
+        raise ValueError("Empty cleanup")
+    with connection() as conn:
+        conn.execute(
+            "UPDATE timers SET status='waiting',targets=? WHERE id=? AND status IN ('pending','waiting')",
+            (json.dumps(targets), goal["id"]),
+        )
+
+
+def discard_cleanup(names, *, session_only=False):
+    """Never issue a session-only stop against a later game or a new login."""
+    with connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        rows = conn.execute(
+            """SELECT id,status,targets FROM timers WHERE action='stop_game'
+               AND status IN ('waiting','pending') AND targets IS NOT NULL"""
+        ).fetchall()
+        for row in rows:
+            previous = json.loads(row["targets"])
+            kept = {
+                k: v
+                for k, v in previous.items()
+                if k not in names
+                or (v != "temporary" and (session_only or row["status"] != "waiting"))
+            }
+            if len(previous) != len(kept):
+                conn.execute(
+                    "UPDATE timers SET targets=?,status=? WHERE id=?",
+                    (json.dumps(kept), row["status"] if kept else "cancelled", row["id"]),
+                )
 
 
 def clear():
     with connection() as conn:
-        conn.execute("UPDATE timers SET status='cancelled' WHERE status='pending'")
+        conn.execute("UPDATE timers SET status='cancelled' WHERE status IN ('pending','waiting')")
 
 
 def finish(goal, status="done"):

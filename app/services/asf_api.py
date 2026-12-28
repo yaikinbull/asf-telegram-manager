@@ -94,7 +94,7 @@ def display_bots(refresh=False):
                 _flight = None
 
 
-def _invalidate():
+def invalidate_display():
     global _display, _epoch
     with _display_lock:
         _display = None
@@ -105,7 +105,7 @@ def execute(cmd):
     try:
         data = _request(requests.post, ASF_CMD_URL, 15, json={"Command": cmd})
     finally:
-        _invalidate()
+        invalidate_display()
     raw = data.get("Result") or data.get("Message")
     if not isinstance(raw, str):
         raise IPCError("Неожиданный формат ответа ASF.")
@@ -153,7 +153,7 @@ def _send_power(name, running):
         if response.get("Success") is not True:
             raise IPCError("ASF не подтвердил команду.")
     finally:
-        _invalidate()
+        invalidate_display()
 
 
 def power_matches(info, running):

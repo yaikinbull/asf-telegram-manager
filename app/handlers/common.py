@@ -30,6 +30,7 @@ def current(uid):
 
 
 def remember(uid, mid):
+    cancel_expiry(uid)
     _attached.pop(uid, None)
     _save_panel(uid, mid, None)
 
@@ -274,6 +275,38 @@ def cancel_expiry(uid):
     timer = _expiry.pop(uid, None)
     if timer:
         timer.cancel()
+
+
+def poll_panel(uid, lock, fetch, update, delays=(2, 4, 8, 15, 30, 30)):
+    """Poll outside the admin lock. Changing screens invalidates even in-flight results."""
+    import logging
+
+    def poll():
+        if _expiry.get(uid) is not timer:
+            return
+        try:
+            value = fetch()
+            with lock:
+                if _expiry.get(uid) is not timer:
+                    return
+                pending = update(value, len(delays) == 1)
+                if _expiry.get(uid) is timer:
+                    _expiry.pop(uid)
+                    if pending and len(delays) > 1:
+                        poll_panel(uid, lock, fetch, update, delays[1:])
+        except Exception as exc:
+            logging.getLogger("asf_manager").warning(
+                "Panel refresh failed (%s)", type(exc).__name__
+            )
+            with lock:
+                if _expiry.get(uid) is timer:
+                    _expiry.pop(uid)
+
+    cancel_expiry(uid)
+    timer = Timer(delays[0], poll)
+    timer.daemon = True
+    _expiry[uid] = timer
+    timer.start()
 
 
 def expire_guard(bot, uid, lock):

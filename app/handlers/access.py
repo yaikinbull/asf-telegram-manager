@@ -3,7 +3,7 @@ from contextlib import suppress
 from app import config
 from app.handlers import security
 from app.config import ADMIN_IDS
-from app.handlers.common import remove, render
+from app.handlers.common import cancel_expiry, remove, render
 from app.handlers.confirmation import invalidate
 from app.handlers.state import ADMIN_LOCKS, USER_WIZARD
 from app.services.asf_api import IPCError
@@ -37,6 +37,7 @@ def admin_only(bot, handler, *, callback=False):
                         bot.answer_callback_query(event.id, "Дождитесь завершения операции.")
                     return
                 try:
+                    cancel_expiry(uid)
                     invalidate(uid)
                     USER_WIZARD.pop(uid, None)
                     security._keypads.pop(uid, None)

@@ -11,6 +11,7 @@ from app.database import db
 from app.formatting import escaped
 from app.services.asf_api import IPCError, Rejected, execute, fetch_bots
 from app.services.fleet import occupied
+from app.services import presence
 from app.services.storage import changes
 
 log = logging.getLogger("asf_manager")
@@ -63,9 +64,9 @@ def check_free(name):
 
 def check_launch(name, app_id):
     check_free(name)
-    if str(app_id) == "0":
-        return
     accounts = fetch_bots()
+    if str(app_id) == "0":
+        return accounts
     if any(
         occupied(info)
         for n, info in accounts.items()
@@ -74,6 +75,7 @@ def check_launch(name, app_id):
         raise IPCError(
             "Библиотека Steam занята. Запуск отменён для всего выбора. Повторите после игры."
         )
+    return accounts
 
 
 def create(uid, state):
@@ -83,7 +85,7 @@ def create(uid, state):
         raise IPCError("Выберите отдельный аккаунт и игру.")
     with changes:
         check_free(name)
-        if any(g["bot"] in ("ASF", name) for g in db.pending()):
+        if any(db.applies_to(g, name) for g in db.pending()):
             raise IPCError("На аккаунте уже есть таймер. Дождитесь его завершения.")
         days, start, end = state.get("window", ("", None, None))
         with db.connection() as conn:
@@ -138,7 +140,7 @@ def _tick(row, info, now):
     schedule = bool(row["days"])
     elapsed = row["elapsed"]
     title = escaped(name, 80) + " · " + escaped(row["title"], 90)
-    ready = info.get("IsConnectedAndLoggedOn") and not occupied(info)
+    ready = presence.online(info) and not occupied(info)
     previous = row["observed"]
     if not schedule and state == "running" and ready and previous and 0 <= now - previous <= 150:
         elapsed += now - previous
@@ -164,7 +166,8 @@ def _tick(row, info, now):
         if state == "waiting":
             return
         _save(row, "stopping", elapsed, None)
-        execute(f"play {name} 0")
+        if ready:
+            execute(f"play {name} 0")
         if schedule:
             _save(row, "waiting", 0, None)
             return "⏹ Интервал завершён · " + title
@@ -244,8 +247,9 @@ def sequence(uid, names, steps):
     ):
         raise ValueError
     with changes:
-        busy = {r["bot_name"] for r in all_plans()} | {g["bot"] for g in db.pending()}
-        if "ASF" in busy or busy.intersection(names) or not all(map(valid_name, names)):
+        busy = {r["bot_name"] for r in all_plans()}
+        timed = any(db.applies_to(g, name) for g in db.pending() for name in names)
+        if timed or busy.intersection(names) or not all(map(valid_name, names)):
             raise IPCError(
                 "Проверьте имена и завершите активные планы или таймеры выбранных аккаунтов."
             )

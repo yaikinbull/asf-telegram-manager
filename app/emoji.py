@@ -60,7 +60,7 @@ def _style(button):
     if (
         getattr(button, "danger", False)
         or action in {"ask_restart", "ask_reboot", "game_stop", "clear", "pwr_stop_ASF"}
-        or action.startswith(("account:stop:", "planstop:", "favdel:"))
+        or action.startswith(("account:stop:", "account:disable:", "planstop:", "favdel:"))
     ):
         return "danger"
     if action.startswith("confirm_") and action != "confirm_cancel":
@@ -72,7 +72,7 @@ def _style(button):
         "resume_all",
         "add",
         "set_game_goal",
-    } or action.startswith(("account:start:", "account:resume:")):
+    } or action.startswith(("account:start:", "account:enable:", "account:resume:")):
         return "success"
     if action.startswith(("notify:", "setup:")) and button.text.startswith("✅ "):
         return "success"

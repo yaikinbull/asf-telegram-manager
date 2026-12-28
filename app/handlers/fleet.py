@@ -1,9 +1,8 @@
 import html
-import time
 
 from app.database import db
-from app.formatting import c, escaped
-from app.handlers.common import expire_guard, render, safe_edit
+from app.formatting import c, escaped, timer_remaining
+from app.handlers.common import expire_guard, poll_panel, render, safe_edit
 from app.handlers.state import ADMIN_LOCKS, LIST_PAGE, USER_WIZARD
 from app.handlers.state import SEARCH as _search
 from app.keyboards.bots_kb import (
@@ -21,7 +20,7 @@ from app.keyboards.main_kb import (
     keyboard,
 )
 from app.services import cards as banners
-from app.services import plans, steam
+from app.services import plans, presence, steam, visibility
 from app.services.accounts import listed_bots
 from app.services.asf_api import IPCError, display_bots as fetch_bots, send_asf_command
 from app.services.fleet import flags, occupied, idle_title, page_of, select, status
@@ -70,7 +69,14 @@ def show(bot, uid, mid=None, mode="status", page=0, query=None):
     for name in names:
         info = result[name]
         online, farm, paused = flags(info)
+        if mode == "stealth":
+            labels[name] = visibility.reported(info) if online else None
+            continue
         icon = "🔴" if not online else "⏸" if paused else "🃏" if farm else "🟢"
+        if not online and info.get("KeepRunning") is True:
+            icon = "⏳"
+        if online and visibility.reported(info) == visibility.MODES["Invisible"]:
+            icon = "👻"
         games = (info.get("CardsFarmer") or {}).get("CurrentGamesFarming") or []
         idle = (info.get("BotConfig") or {}).get("GamesPlayedWhileIdle") or []
         game = games[0].get("GameName") if games else idle_title(idle[0]) if idle else ""
@@ -86,6 +92,8 @@ def show(bot, uid, mid=None, mode="status", page=0, query=None):
         ) + f" · {len(result)}\n🟢 Онлайн: {online}  ·  🔴 Оффлайн: {len(result) - online}"
         if not names:
             text += "\nНет подходящих аккаунтов."
+    if mode == "stealth":
+        text += "\n👻 Невидимка · 🟢 В сети\n✓ Текущая видимость по данным ASF.\nСмена видимости переподключает аккаунт."
     if query:
         text = "🔍 Результаты поиска\n" + text
     if options["bot_filter"] != "all":
@@ -201,7 +209,7 @@ def route(bot, call):
     if mode == "timers":
         rows, page, total = page_of(db.pending(), int(value))
         text = "⏱ <b>Активные таймеры:</b>\n" + "\n".join(
-            f"• {escaped(g['bot'], 100)}: {escaped(g['title'], 120)} (осталось {max(0, (g['end_ts'] - time.time()) / 3600):.1f} ч.)"
+            f"• {escaped(g['bot'], 100)}: {escaped(g['title'], 120)} ({timer_remaining(g)})"
             for g in rows
         )
         if not rows:
@@ -239,7 +247,7 @@ def resolve_name(token):
 
 def _card_game(info, active, actual, steam_app):
     """Keep title and artwork paired even when Steam and ASF disagree."""
-    if not info.get("IsConnectedAndLoggedOn"):
+    if not presence.online(info):
         return "", ""
     if actual or steam_app:
         return actual or idle_title(steam_app), steam_app
@@ -283,9 +291,44 @@ def menu(bot, call, name, feedback=None, refresh=False):
     return account_panel(bot, uid, name, info)
 
 
-def account_panel(bot, uid, name, info, notice=""):
+def _watch_transition(bot, uid, name):
+    def fetch():
+        try:
+            return fetch_bots(refresh=True).get(name)
+        except IPCError:
+            return None
+
+    def update(info, last):
+        if not isinstance(info, dict):
+            if last:
+                render(
+                    bot,
+                    uid,
+                    "⚠️ Не удалось обновить статус ASF. Проверьте аккаунты.",
+                    dashboard_inline_keyboard(),
+                    banner="accounts",
+                )
+            return True
+        if _transition(info) and not last:
+            return True
+        notice = (
+            "Проверка затянулась. Проверьте ASF и нажмите «Обновить»." if _transition(info) else ""
+        )
+        account_panel(bot, uid, name, info, notice, watch=False)
+        return False
+
+    poll_panel(uid, ADMIN_LOCKS[uid], fetch, update)
+
+
+def _transition(info):
+    running = info.get("KeepRunning")
+    return isinstance(running, bool) and running != (info.get("IsConnectedAndLoggedOn") is True)
+
+
+def account_panel(bot, uid, name, info, notice="", *, watch=True):
     online, _, paused = flags(info)
     running = info.get("KeepRunning", online) is True
+    stopping = _transition(info) and not running
     enabled = (info.get("BotConfig") or {}).get("Enabled")
     if not isinstance(enabled, bool):
         from app.services.accounts import startup_flag
@@ -310,7 +353,9 @@ def account_panel(bot, uid, name, info, notice=""):
     if occupied(info) or not online:
         titles = []
     state = (
-        "⏳ Подключение к Steam"
+        "⏳ Отключение от Steam"
+        if stopping
+        else "⏳ Подключение к Steam"
         if running and not online
         else "🔴 Оффлайн"
         if not online
@@ -336,20 +381,27 @@ def account_panel(bot, uid, name, info, notice=""):
         text += f" · Уровень {level}"
     if actual and online:
         text += "\nSteam · " + escaped(actual, 100)
+    mode = visibility.reported(info)
+    if online and mode is not None:
+        text += "\n👻 Видимость ASF · " + visibility.LABELS[mode]
     if isinstance(enabled, bool):
         text += "\n🔌 Автозапуск · " + ("вкл" if enabled else "выкл")
     if notice:
         text += "\n" + notice
-    timers = [g for g in db.pending() if g["bot"] in (name, "ASF")]
-    text += "\n⏱ Таймер: " + (
-        f"{max(0, (timers[0]['end_ts'] - time.time()) / 3600):.1f} ч." if timers else "нет"
-    )
+    timers = [g for g in db.pending() if db.applies_to(g, name)]
+    text += "\n⏱ Таймер: " + (timer_remaining(timers[0]) if timers else "нет")
     render(
         bot,
         uid,
         text,
         account_keyboard(
-            key(name), online or running, paused, LIST_PAGE.get((uid, "status"), 0), enabled=enabled
+            key(name),
+            online,
+            paused,
+            LIST_PAGE.get((uid, "status"), 0),
+            enabled=enabled,
+            running=running,
+            stopping=stopping,
         ),
         banner="account",
         cover=banners.account(
@@ -364,3 +416,5 @@ def account_panel(bot, uid, name, info, notice=""):
             else None,
         ),
     )
+    if watch and _transition(info):
+        _watch_transition(bot, uid, name)

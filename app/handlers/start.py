@@ -67,6 +67,8 @@ def handle_message(bot, message):
                 "ipc_up": "Восстановления связи",
                 "connected": "Подключения к Steam",
                 "disconnected": "Отключения от Steam",
+                "stopped": "Остановки в ASF",
+                "started": "Запуски в ASF",
                 "farm_complete": "Завершения фарма",
                 "timer_done": "Выполненные таймеры",
                 "timer_failed": "Ошибки таймеров",

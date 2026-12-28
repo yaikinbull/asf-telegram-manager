@@ -26,3 +26,16 @@ def escaped(value, limit):
         parts.append(encoded)
         remaining -= len(encoded)
     return "".join(parts) + "…"
+
+
+def timer_remaining(goal):
+    import time
+
+    label = (
+        "ожидает очистки Idle"
+        if goal.get("waiting")
+        else f"осталось {max(0, goal['end_ts'] - time.time()) / 3600:.1f} ч."
+    )
+    if goal["bot"] == "ASF" and goal.get("targets"):
+        label += f" · аккаунтов {len(goal['targets'])}"
+    return label

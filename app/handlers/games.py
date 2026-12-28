@@ -11,10 +11,14 @@ from app.handlers.state import TARGET_BOT, USER_WIZARD
 from app.keyboards.bots_kb import key as account_key
 from app.keyboards.games_kb import games_inline_keyboard
 from app.keyboards.main_kb import cancel_wizard_keyboard, main_keyboard
-from app.services import plans, profiles
-from app.services.accounts import get_bot_names, update_idle_config
-from app.services.asf_api import execute
+from app.services import asf_api, playback, profiles
 from app.services.games import GAMES, cover, search_steam_app
+
+
+_SCOPE = (
+    "\n\nТолько свободные аккаунты в сети. Без локального конфига или автозапуска "
+    "игра меняется только на время сеанса."
+)
 
 
 def select_target(bot, call):
@@ -23,12 +27,29 @@ def select_target(bot, call):
     fleet.show(bot, chat_id, msg_id, "target", query="")
 
 
+def _ready(bot, call, name):
+    if name == "ASF":
+        return True
+    uid, mid = call.message.chat.id, call.message.message_id
+    try:
+        info = asf_api.fetch_bots().get(name) if name and asf_api.power_target(name) else None
+        reason = playback.unavailable(info)
+    except asf_api.IPCError as exc:
+        info, reason = None, str(exc)
+    if not reason:
+        return True
+    TARGET_BOT.pop((uid, mid), None)
+    bot.answer_callback_query(call.id, reason, show_alert=True)
+    if info:
+        fleet.account_panel(bot, uid, name, info)
+    return False
+
+
 def set_target(bot, call):
     chat_id, msg_id = call.message.chat.id, call.message.message_id
     data = call.data
     t_bot = data[len("target_") :]
-    if t_bot != "ASF" and t_bot not in get_bot_names():
-        bot.answer_callback_query(call.id, "Аккаунт недоступен")
+    if not _ready(bot, call, t_bot):
         return
     TARGET_BOT[chat_id, msg_id] = t_bot
     bot.answer_callback_query(call.id, f"Выбрано: {t_bot}"[:190])
@@ -44,8 +65,10 @@ def set_target(bot, call):
 
 def search_game(bot, call):
     chat_id = call.message.chat.id
-    bot.answer_callback_query(call.id)
     t_bot = TARGET_BOT[chat_id, call.message.message_id]
+    if not _ready(bot, call, t_bot):
+        return
+    bot.answer_callback_query(call.id)
     USER_WIZARD[chat_id] = {"mode": "game_search", "target": t_bot}
     render(
         bot,
@@ -58,8 +81,10 @@ def search_game(bot, call):
 
 def set_goal(bot, call):
     chat_id = call.message.chat.id
-    bot.answer_callback_query(call.id)
     t_bot = TARGET_BOT[chat_id, call.message.message_id]
+    if not _ready(bot, call, t_bot):
+        return
+    bot.answer_callback_query(call.id)
     USER_WIZARD[chat_id] = {"mode": "game_goal", "step": "game", "target": t_bot}
     render(
         bot,
@@ -77,6 +102,8 @@ def play_game(bot, call, favorite=None):
     if favorite or key in GAMES:
         title, app_id = (favorite["title"], favorite["app_id"]) if favorite else GAMES[key]
         t_bot = TARGET_BOT[chat_id, call.message.message_id]
+        if not _ready(bot, call, t_bot):
+            return
         bot.answer_callback_query(call.id, "Требуется подтверждение")
 
         prompt = f"Изменить Idle для {html.escape(t_bot)} — {html.escape(title)}?"
@@ -89,9 +116,7 @@ def play_game(bot, call, favorite=None):
             )
 
         def apply_game():
-            plans.check_launch(t_bot, app_id)
-            res = execute(f"play {t_bot} {app_id}")
-            update_idle_config(t_bot, app_id, mode="set")
+            launch = playback.play(t_bot, app_id)
             safe_edit(
                 bot,
                 chat_id,
@@ -101,7 +126,8 @@ def play_game(bot, call, favorite=None):
                 + " ["
                 + c(html.escape(t_bot))
                 + "]\n"
-                + c(escaped(html.unescape(res), 3000)),
+                + c(escaped(html.unescape(launch.reply), 3000))
+                + launch.notice,
                 games_inline_keyboard(
                     "account:menu:" + account_key(t_bot) if t_bot != "ASF" else "home"
                 ),
@@ -111,7 +137,7 @@ def play_game(bot, call, favorite=None):
         ask(
             bot,
             chat_id,
-            prompt,
+            prompt + _SCOPE,
             apply_game,
             audit="Управление игрой",
             cover=cover(app_id),
@@ -121,6 +147,9 @@ def play_game(bot, call, favorite=None):
 
 
 def process_game(bot, chat_id, text, state, mode):
+    if not state.get("target"):
+        USER_WIZARD.pop(chat_id, None)
+        return render(bot, chat_id, "Выберите аккаунт заново.", main_keyboard(chat_id))
     if mode == "game_goal":
         step = state.get("step")
         if step == "game":
@@ -166,7 +195,7 @@ def process_game(bot, chat_id, text, state, mode):
                 )
                 return
             t_bot, aid, title = (
-                state.get("target", "ASF"),
+                state["target"],
                 state["app_id"],
                 state["title"],
             )
@@ -176,12 +205,16 @@ def process_game(bot, chat_id, text, state, mode):
                 end_ts = time.time() + hrs * 3600.0
                 prefs = profiles.get(chat_id)
                 end_dt = prefs.local(end_ts).strftime("%d.%m %H:%M") + " · " + prefs.zone
-                plans.check_launch(t_bot, aid)
-                execute(f"play {t_bot} {aid}")
-                update_idle_config(t_bot, aid, mode="set")
+                launch = playback.play(t_bot, aid)
                 db.schedule(
                     chat_id,
-                    {"bot": t_bot, "app_id": aid, "title": title, "end_ts": end_ts},
+                    {
+                        "bot": t_bot,
+                        "app_id": aid,
+                        "title": title,
+                        "end_ts": end_ts,
+                        "targets": launch.members,
+                    },
                 )
                 render(
                     bot,
@@ -194,7 +227,8 @@ def process_game(bot, chat_id, text, state, mode):
                     + b(html.escape(title))
                     + f" ({c(aid)})\n⏳ Остановка через: "
                     + b(f"{hrs:g} ч.")
-                    + f" ({c(end_dt)})\n\nИгра запущена. По истечении времени я остановлю её и уберу из Idle.",
+                    + f" ({c(end_dt)})\n\nАккаунтов в таймере · {len(launch.members)}"
+                    + launch.notice,
                     reply_markup=main_keyboard(chat_id),
                     banner="timers",
                 )
@@ -203,7 +237,8 @@ def process_game(bot, chat_id, text, state, mode):
             ask(
                 bot,
                 chat_id,
-                f"Изменить Idle для {html.escape(t_bot)}, запустить {html.escape(title)} и убрать через {hrs:g} ч.?",
+                f"Изменить Idle для {html.escape(t_bot)}, запустить {html.escape(title)} и убрать через {hrs:g} ч.?"
+                + _SCOPE,
                 apply_game,
                 audit="Управление игрой",
                 cover=cover(aid),
@@ -211,7 +246,7 @@ def process_game(bot, chat_id, text, state, mode):
             return
     if mode == "game_search":
         bot.send_chat_action(chat_id, "typing")
-        t_bot = state.get("target", "ASF")
+        t_bot = state["target"]
         queries = [q.strip() for q in text.split(",") if q.strip()]
         found_ids, found_names, not_found = [], [], []
         for q in queries[:32]:
@@ -234,26 +269,25 @@ def process_game(bot, chat_id, text, state, mode):
         ids_csv = ",".join(found_ids)
 
         def apply_game():
-            plans.check_launch(t_bot, ids_csv)
-            res = execute(f"play {t_bot} {ids_csv}")
-            update_idle_config(t_bot, ids_csv, mode="set")
+            launch = playback.play(t_bot, ids_csv)
             msg = (
                 "🎮 "
-                + b("Запущено и сохранено в Idle для ")
+                + b("Запуск игр для " if launch.notice else "Сохранено в Idle для ")
                 + c(html.escape(t_bot))
                 + ":\n"
                 + "\n".join(found_names)
             )
             if not_found:
                 msg += "\n\n⚠️ Не найдены: " + ", ".join(not_found)
-            msg += "\n\n" + c(escaped(html.unescape(res), max(100, 4000 - len(msg))))
+            msg += launch.notice
+            msg += "\n\n" + c(escaped(html.unescape(launch.reply), max(100, 4000 - len(msg))))
             render(bot, chat_id, msg, reply_markup=main_keyboard(chat_id), banner="games")
             return
 
         ask(
             bot,
             chat_id,
-            f"Заменить Idle для {escaped(t_bot, 200)}?\n" + "\n".join(found_names),
+            f"Заменить Idle для {escaped(t_bot, 200)}?\n" + "\n".join(found_names) + _SCOPE,
             apply_game,
             audit="Управление игрой",
             cover=cover(ids_csv),

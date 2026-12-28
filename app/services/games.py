@@ -15,8 +15,10 @@ GAMES = {
 
 def search_steam_app(query):
     q = query.strip()
-    if q.isascii() and q.isdigit() and len(q) <= 10:
-        return q, f"AppID {q}"
+    if q.isascii() and q.isdigit():
+        if len(q) > 10 or not 0 < int(q) <= 4294967295:
+            return None, None
+        return str(int(q)), f"AppID {int(q)}"
     try:
         return _lookup(q.casefold())
     except (
@@ -39,7 +41,10 @@ def _lookup(query):
     )
     response.raise_for_status()
     item = response.json()["items"][0]
-    return str(int(item["id"])), str(item["name"])
+    aid = int(item["id"])
+    if not 0 < aid <= 4294967295:
+        raise ValueError("Invalid AppID")
+    return str(aid), str(item["name"])
 
 
 @lru_cache(maxsize=256)

@@ -1,5 +1,6 @@
 """Offline behavior checks. Run with python -m unittest discover -s tests."""
 
+import json
 import os
 import tempfile
 import unittest
@@ -63,6 +64,14 @@ class BotTests(unittest.TestCase):
         self.get = mocks.enter_context(patch("requests.get", return_value=Mock(status_code=200)))
         self.get.return_value.json.return_value = {"Result": {}}
 
+    def active_account(self, name, ids=()):
+        path = accounts / (name + ".json")
+        path.write_text(json.dumps({"Enabled": True, "GamesPlayedWhileIdle": list(ids)}))
+        self.get.return_value.json.return_value = {
+            "Result": {name: {"IsConnectedAndLoggedOn": True, "KeepRunning": True}}
+        }
+        return path
+
     def send(self, text):
         self.msg.text = text
         self.message(self.msg)
@@ -117,7 +126,7 @@ class BotTests(unittest.TestCase):
     def test_planner_flow(self):
         from app.services import plans
 
-        (accounts / "solo.json").write_text("{}")
+        self.active_account("solo")
         self.click("target_solo")
         self.click("plan:goal")
         self.send("570")
@@ -331,15 +340,15 @@ class BotTests(unittest.TestCase):
         self.assertNotIn("fixture", str(self.bot.send_message.call_args))
 
     def test_timer(self):
-        cfg = accounts / "bot_1.json"
-        cfg.write_text("{}")
+        cfg = self.active_account("bot_1")
+        before = cfg.read_bytes()
         self.click("target_bot_1")
         self.click("set_game_goal")
         self.click("set_game_goal")
         self.send("123")
         self.send("1")
         token = self.yes()
-        self.assertEqual(cfg.read_text(), "{}")
+        self.assertEqual(cfg.read_bytes(), before)
         self.click(token)
         self.click(token)
         self.assertEqual(len(db.pending()), 1)
@@ -371,7 +380,7 @@ class BotTests(unittest.TestCase):
     def test_concurrent_expiry(self):
         from concurrent.futures import ThreadPoolExecutor
 
-        (accounts / "one.json").write_text("{}")
+        self.active_account("one", [1])
         db.schedule(1, dict(bot="one", app_id="1", title="game", end_ts=1))
         with ThreadPoolExecutor(4) as pool:
             list(pool.map(monitor.expire_goals, [self.bot] * 4))
@@ -415,8 +424,6 @@ class BotTests(unittest.TestCase):
         self.assertNotIn("example", asf_api.send_asf_command("status"))
 
     def test_import_and_restart(self):
-        import json
-
         with tempfile.TemporaryDirectory() as tmp:
             legacy = Path(tmp) / "game_goals.json"
             legacy.write_text(
@@ -427,7 +434,7 @@ class BotTests(unittest.TestCase):
                     ]
                 )
             )
-            (accounts / "legacy.json").write_text("{}")
+            self.active_account("legacy", [1])
             with ExitStack() as stack:
                 stack.enter_context(patch.object(db, "GOALS_FILE", legacy))
                 stack.enter_context(patch.object(db, "DB_PATH", Path(tmp) / "data/bot.db"))
@@ -773,7 +780,7 @@ with patch.object(main.telebot.TeleBot,'set_my_commands'),patch.object(main.tele
         self.assertEqual(current(2), 101)
 
     def test_game_confirmation_on_account_panel(self):
-        (accounts / "one.json").write_text("{}")
+        self.active_account("one")
         self.click("target_one")
         self.click("favorites")
         self.click("game_dota")
