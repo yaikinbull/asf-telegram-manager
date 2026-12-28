@@ -233,9 +233,12 @@ class BotTests(unittest.TestCase):
         self.click("settings")
         self.assertIn("Отображение", self.labels())
 
-    def test_registration(self):
+    def _registered_commands(self, public):
+        # Exercise both deployments independently of the environment used to run pytest.
         client = main.telebot.TeleBot("1:example", threaded=False)
         with ExitStack() as stack:
+            stack.enter_context(patch.object(main, "PUBLIC_DEMO", public))
+            stack.enter_context(patch.object(main, "ADMIN_IDS", (1, 2)))
             stack.enter_context(patch.object(main.telebot, "TeleBot", return_value=client))
             register = stack.enter_context(patch.object(client, "set_my_commands"))
             stack.enter_context(patch.object(client, "infinity_polling", side_effect=SystemExit))
@@ -244,10 +247,37 @@ class BotTests(unittest.TestCase):
             main.main()
         self.assertEqual(len(client.message_handlers), 1)
         self.assertEqual(len(client.callback_query_handlers), 1)
-        self.assertEqual(
-            {cmd.command for cmd in register.call_args.args[0]},
-            set("start profile status help summary backup reset_timer clear_timers".split()),
-        )
+        menus = {}
+        for call in register.call_args_list:
+            scope = call.kwargs.get("scope")
+            target = (scope.chat_id if scope else None, call.kwargs.get("language_code", ""))
+            self.assertNotIn(target, menus)
+            items = {cmd.command: cmd.description for cmd in call.args[0]}
+            self.assertEqual(len(items), len(call.args[0]))
+            menus[target] = items
+        return menus
+
+    def test_registration(self):
+        menus = self._registered_commands(public=False)
+        expected = set("start profile status help summary backup reset_timer clear_timers".split())
+        self.assertEqual(set(menus[None, ""]), expected)
+        self.assertEqual(set(menus[None, "en"]), expected)
+        self.assertTrue(all(set(items) == expected for items in menus.values()))
+
+    def test_public_registration(self):
+        from app.handlers import demo
+
+        menus = self._registered_commands(public=True)
+        self.assertEqual(set(menus), {(None, ""), (None, "en"), (1, ""), (2, "")})
+        public = set("start demo studio tour language privacy cabinet tariffs support help".split())
+        for lang in ("", "en"):
+            self.assertEqual(set(menus[None, lang]), public)
+        self.assertTrue({"/" + name for name in public}.issubset(demo.COMMANDS))
+        self.assertEqual(menus[None, "en"]["studio"], "Game planner and calendar")
+        self.assertEqual(menus[None, ""]["studio"], "План игр и календарь")
+        admin = set("start profile status help summary backup reset_timer clear_timers demo".split())
+        self.assertEqual(set(menus[1, ""]), admin | {"owner"})
+        self.assertEqual(set(menus[2, ""]), admin)
 
     def test_commands(self):
         for command in ["start", "status", "help", "summary", "clear_timers", "reset_timer"]:
