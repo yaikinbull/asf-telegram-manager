@@ -295,15 +295,16 @@ def test_power_validation(isolated, monkeypatch):
 
     monkeypatch.setattr(bots, "get_bot_names", lambda: ["demo"])
     monkeypatch.setattr(bots, "display_bots", lambda: {})
-    execute = Mock()
-    monkeypatch.setattr(bots, "execute", execute)
-    monkeypatch.setattr(bots.fleet, "menu", Mock())
+    power = Mock(return_value={"demo": {"IsConnectedAndLoggedOn": False, "KeepRunning": False}})
+    monkeypatch.setattr(bots.asf_api, "set_running", power)
+    monkeypatch.setattr(bots.fleet, "account_panel", Mock())
     bot = Mock()
     for data in ("pwr_bad_demo", "pwr_stop_missing"):
         bots.power(bot, call(data))
-    execute.assert_not_called()
+    power.assert_not_called()
     bots.power(bot, call("pwr_stop_demo"))
-    execute.assert_called_once_with("stop demo")
+    power.assert_called_once_with("demo", False)
+    assert "подтвердил" in bots.fleet.account_panel.call_args.args[-1]
 
 
 def test_finance_flow(isolated, monkeypatch):
@@ -398,3 +399,124 @@ def test_paging_does_not_refresh_a_hundred_bots_each_time(isolated, monkeypatch)
     fetch.assert_called_once()
     fleet.show(Mock(), 1, 42, query="")
     assert fetch.call_count == 2
+
+
+def test_direct_stop_verifies_disconnect_and_uses_escaped_path(isolated, monkeypatch):
+    from app.services import asf_api as api
+
+    name = "Основа_1"
+    before = {"KeepRunning": True, "IsConnectedAndLoggedOn": True}
+    stopped = {"KeepRunning": False, "IsConnectedAndLoggedOn": False}
+    monkeypatch.setattr(api, "_display", (float("inf"), {name: before}))
+    monkeypatch.setattr(api, "time", NS(monotonic=lambda: 1, sleep=Mock()))
+    req = Mock(
+        side_effect=[
+            {"Success": True},
+            {"Result": {name: before}},
+            {"Result": {name: stopped}},
+        ]
+    )
+    monkeypatch.setattr(api, "_request", req)
+    assert api.set_running(name, False)[name] == stopped
+    assert (
+        req.call_args_list[0]
+        .args[1]
+        .endswith("/Api/Bot/%D0%9E%D1%81%D0%BD%D0%BE%D0%B2%D0%B0_1/Stop")
+    )
+    assert req.call_count == 3
+    assert api.display_bots()[name] == stopped
+    for target in ("r!.*", "*..other", "@all", "a,b", "../foo", "bot/Stop", "asf", "a b"):
+        with pytest.raises(api.IPCError):
+            api.set_running(target, False)
+    assert req.call_count == 3
+
+
+def test_stopping_is_not_offline_and_never_blindly_retried(isolated, monkeypatch):
+    from app.services import asf_api as api
+    from app.handlers import bots
+
+    monkeypatch.setattr(api, "_display", None)
+    monkeypatch.setattr(api, "time", NS(monotonic=lambda: 1, sleep=Mock()))
+    assert not api.power_matches({"IsConnectedAndLoggedOn": False, "KeepRunning": True}, False)
+    assert not api.power_matches({"KeepRunning": False}, False)
+    request = Mock(
+        side_effect=[
+            api.Unreachable("timeout"),
+            {"Result": {"one": {"KeepRunning": False, "IsConnectedAndLoggedOn": False}}},
+        ]
+    )
+    monkeypatch.setattr(api, "_request", request)
+    assert api.set_running("one", False)["one"]["KeepRunning"] is False
+    assert request.call_count == 2
+    panel = Mock()
+    monkeypatch.setattr(bots.fleet, "account_panel", panel)
+    info = {"KeepRunning": True, "IsConnectedAndLoggedOn": True}
+    request.side_effect = [{"Success": True}] + [{"Result": {"one": info}}] * 3
+    bots._power_result(Mock(), 1, "one", False)
+    assert "не подтвердил" in panel.call_args.args[-1]
+
+
+def test_disable_confirms_and_changes_only_one_enabled_flag(isolated, monkeypatch, tmp_path):
+    import json
+    from app.services import accounts, recovery, asf_api
+    from app.handlers import bots, confirmation
+    from app.keyboards.bots_kb import key
+    from app.handlers import callbacks, common
+
+    current = {"Enabled": True, "GamesPlayedWhileIdle": [570], "SteamLogin": "fixture"}
+    path = tmp_path / "demo.json"
+    path.write_text(json.dumps(current))
+    other = tmp_path / "two.json"
+    other.write_text('{"Enabled":true}')
+    monkeypatch.setattr(accounts, "ASF_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr(recovery, "local", lambda: True)
+    monkeypatch.setattr(asf_api, "fetch_bots", lambda: {"demo": {}})
+    req = Mock(return_value={"demo": {"IsConnectedAndLoggedOn": False, "KeepRunning": False}})
+    monkeypatch.setattr(asf_api, "set_running", req)
+    monkeypatch.setattr(bots.fleet, "account_panel", Mock())
+    monkeypatch.setattr(confirmation, "_pending", {})
+    monkeypatch.setattr(confirmation, "render", Mock(return_value=NS(message_id=7)))
+    monkeypatch.setattr(confirmation, "safe_edit", Mock())
+    common.remember(1, 7)
+    bot = Mock()
+    for cancel in (True, False):
+        callbacks.handle_callbacks(bot, call("account:disable:" + key("demo")))
+        assert json.loads(path.read_text()) == current
+        token = "confirm_" + confirmation._pending[1][1]
+        callbacks.handle_callbacks(bot, call("confirm_cancel" if cancel else token))
+        callbacks.handle_callbacks(bot, call(token))
+        if cancel:
+            req.assert_not_called()
+    req.assert_called_once_with("demo", False)
+    assert json.loads(path.read_text()) == dict(current, Enabled=False)
+    assert not accounts.startup_flag("demo")
+    assert other.read_text() == '{"Enabled":true}'
+    accounts.autostart("demo", True)
+    assert json.loads(path.read_text()) == current
+    (tmp_path / "link.json").symlink_to(other)
+    with pytest.raises(ValueError):
+        accounts.autostart("link", False)
+    monkeypatch.setattr(recovery, "local", lambda: False)
+    with pytest.raises(ValueError):
+        accounts.autostart("demo", False)
+    assert json.loads(path.read_text()) == current
+
+
+def test_stopped_card_has_no_cached_steam_game(isolated, monkeypatch):
+    from app.handlers import fleet
+
+    monkeypatch.setattr(
+        fleet.steam, "background", lambda *a: ("Example", 1, None, "Old Game", "570")
+    )
+    monkeypatch.setattr(fleet.banners, "account", Mock(return_value=None))
+    monkeypatch.setattr(fleet, "render", Mock())
+    info = {
+        "IsConnectedAndLoggedOn": False,
+        "KeepRunning": False,
+        "BotConfig": {"GamesPlayedWhileIdle": [570], "Enabled": False},
+    }
+    fleet.account_panel(Mock(), 1, "one", info)
+    text = fleet.render.call_args.args[2]
+    assert "Оффлайн" in text and "Dota" not in text and "Old Game" not in text
+    assert fleet.banners.account.call_args.args[4] == ""
+    assert "Включить автозапуск" in str(fleet.render.call_args.args[3].to_dict())

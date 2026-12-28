@@ -49,3 +49,45 @@ def get_master_steamid():
     except Exception:
         pass
     return None
+
+
+def autostart(name, enabled):
+    """Change one local bot's startup flag, preserving all other config fields."""
+    from pathlib import Path
+
+    from app.services import asf_api, recovery
+    from app.services.storage import changes
+
+    if not recovery.local() or not asf_api.power_target(name) or type(enabled) is not bool:
+        raise ValueError("Invalid local account")
+    path = Path(ASF_CONFIG_DIR) / (name + ".json")
+    with changes:
+        if path.is_symlink() or not path.is_file() or path.parent != Path(ASF_CONFIG_DIR):
+            raise ValueError("Invalid local account")
+        with path.open(encoding="utf-8-sig") as src:
+            data = json.load(src)
+        if not isinstance(data, dict):
+            raise ValueError("Invalid local configuration")
+        if data.get("Enabled") is not enabled:
+            data["Enabled"] = enabled
+            write_json(path, data)
+
+
+def startup_flag(name):
+    """Some ASF responses omit the Enabled field when it equals the default."""
+    from pathlib import Path
+
+    from app.services import asf_api, recovery
+
+    if not recovery.local() or not asf_api.power_target(name):
+        return None
+    path = Path(ASF_CONFIG_DIR) / (name + ".json")
+    try:
+        if path.is_file() and not path.is_symlink():
+            with path.open(encoding="utf-8-sig") as src:
+                data = json.load(src)
+            if isinstance(data, dict):
+                return data.get("Enabled", False)
+    except (OSError, ValueError):
+        return None
+    return None

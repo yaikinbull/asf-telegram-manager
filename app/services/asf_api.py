@@ -1,11 +1,12 @@
 import html
 import time
+from urllib.parse import quote
 from concurrent.futures import Future
 from threading import Lock
 
 import requests
 
-from app.config import ASF_BOT_URL, ASF_CMD_URL, ASF_IPC_PASSWORD, BOT_TOKEN
+from app.config import ASF_BOT_URL, ASF_CMD_URL, ASF_IPC_PASSWORD, ASF_IPC_URL, BOT_TOKEN
 
 
 class IPCError(Exception):
@@ -14,6 +15,10 @@ class IPCError(Exception):
 
 class Unreachable(IPCError):
     """Transport failure, distinct from authentication or HTTP errors."""
+
+
+class Unsupported(IPCError):
+    """Explicit HTTP 404/405. Only these allow the legacy command fallback."""
 
 
 class Rejected(IPCError):
@@ -31,6 +36,8 @@ def _request(method, url, timeout, **kwargs):
         )
         if response.status_code in (401, 403):
             raise IPCError("ASF отклонил доступ. Проверьте пароль IPC.")
+        if response.status_code in (404, 405):
+            raise Unsupported(f"Ошибка ASF IPC (HTTP {response.status_code}).")
         if response.status_code != 200:
             raise IPCError(f"Ошибка ASF IPC (HTTP {response.status_code}).")
         data = response.json()
@@ -87,14 +94,18 @@ def display_bots(refresh=False):
                 _flight = None
 
 
-def execute(cmd):
+def _invalidate():
     global _display, _epoch
+    with _display_lock:
+        _display = None
+        _epoch += 1
+
+
+def execute(cmd):
     try:
         data = _request(requests.post, ASF_CMD_URL, 15, json={"Command": cmd})
     finally:
-        with _display_lock:
-            _display = None
-            _epoch += 1
+        _invalidate()
     raw = data.get("Result") or data.get("Message")
     if not isinstance(raw, str):
         raise IPCError("Неожиданный формат ответа ASF.")
@@ -116,3 +127,65 @@ def fetch_bots():
     if not isinstance(result, dict):
         raise IPCError("Неожиданный формат ответа ASF.")
     return result
+
+
+def power_target(name):
+    """Allow one literal bot, never an ASF group, regex, range or list."""
+    return bool(
+        name
+        and name != "."
+        and not name.lower().startswith(("@", "r!"))
+        and name.upper() != "ASF"
+        and ".." not in name
+        and all(c.isprintable() and not c.isspace() and c not in ",;/\\|%" for c in name)
+    )
+
+
+def _send_power(name, running):
+    operation = "Start" if running else "Stop"
+    url = f"{ASF_IPC_URL}/Api/Bot/{quote(name, safe='')}/{operation}"
+    try:
+        try:
+            response = _request(requests.post, url, 15)
+        except Unsupported:
+            execute(f"{operation.lower()} {name}")
+            return
+        if response.get("Success") is not True:
+            raise IPCError("ASF не подтвердил команду.")
+    finally:
+        _invalidate()
+
+
+def power_matches(info, running):
+    if not isinstance(info, dict):
+        return False
+    connected = info.get("IsConnectedAndLoggedOn")
+    keep = info.get("KeepRunning")
+    if running:
+        return keep is True or (keep is None and connected is True)
+    return connected is False and (keep is False or "KeepRunning" not in info)
+
+
+def set_running(name, running):
+    """Read back live state, including partial success of /ASF/Stop and already-stopped bots."""
+    if name != "ASF" and not power_target(name):
+        raise IPCError("Недопустимое имя аккаунта.")
+    problem = None
+    try:
+        _send_power(name, running)
+    except (Rejected, Unreachable) as exc:
+        # A lost response or "already stopped" is not a reason to repeat a command.
+        problem = exc
+    for attempt in range(3):
+        if attempt:
+            time.sleep(0.35)
+        snapshot = display_bots(refresh=True)
+        if name != "ASF":
+            snapshot = {name: snapshot[name]} if name in snapshot else {}
+        if not snapshot or not all(isinstance(item, dict) for item in snapshot.values()):
+            raise IPCError("ASF не вернул состояние аккаунта. Обновите список.")
+        if all(power_matches(info, running) for info in snapshot.values()):
+            return snapshot
+    if problem and name != "ASF":
+        raise problem
+    return snapshot

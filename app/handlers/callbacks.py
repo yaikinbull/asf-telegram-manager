@@ -263,8 +263,10 @@ def handle_callbacks(bot, call):
         name = fleet.resolve_name(token)
         if not name:
             return bot.answer_callback_query(call.id, STALE)
-        if action == "menu":
-            return fleet.menu(bot, call, name)
+        if action in ("enable", "disable"):
+            return bots.persistent_power(bot, call, name, action == "enable")
+        if action in ("menu", "refresh"):
+            return fleet.menu(bot, call, name, refresh=action == "refresh")
         call = copy(call)
         if action == "timer":
             TARGET_BOT[uid, mid] = name

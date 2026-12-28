@@ -43,7 +43,7 @@ _SAFE = {
     "lock",
 }
 _READ = re.compile(
-    r"page:(?:status|timers):[0-9]{1,8}|account:menu:[0-9a-f]{12,64}|sessions:(?:1|7|30):[0-9]{1,8}|plans:[0-9]{1,8}"
+    r"page:(?:status|timers):[0-9]{1,8}|account:(?:menu|refresh):[0-9a-f]{12,64}|sessions:(?:1|7|30):[0-9]{1,8}|plans:[0-9]{1,8}"
 )
 _COMMAND = re.compile(r"/(?:start|profile|help|status|summary|safe)(?:@[\w]+)?(?: [17])?", re.I)
 

@@ -5,6 +5,8 @@ from app.config import ASF_CONFIG_DIR
 from app.database import db
 from app.formatting import b, c, escaped
 from app.handlers import fleet
+from app.handlers.confirmation import ask
+from app.services import accounts, asf_api
 from app.handlers.common import render, safe_edit
 from app.handlers.state import USER_WIZARD
 from app.keyboards.bots_kb import (
@@ -28,12 +30,16 @@ def power_menu(bot, call):
 def power(bot, call):
     chat_id = call.message.chat.id
     data = call.data
-    _, act, target_b = data.split("_", 2)
+    _, _, power_data = data.partition("_")
+    act, _, target_b = power_data.partition("_")
     if act not in ("start", "stop", "pause", "resume") or (
         target_b != "ASF" and target_b not in get_bot_names() and target_b not in display_bots()
     ):
         return bot.answer_callback_query(call.id, "Недопустимая команда или аккаунт.")
     db.audit(chat_id, f"Запрос {act} · {target_b[:64]}")
+    if act in ("start", "stop"):
+        bot.answer_callback_query(call.id, "Проверяю состояние ASF…")
+        return _power_result(bot, chat_id, target_b, act == "start")
     if target_b != "ASF":
         try:
             execute(f"{act} {target_b}")
@@ -177,3 +183,74 @@ def process_account(bot, message, chat_id, text, state):
             reply_markup=main_keyboard(chat_id),
             banner="accounts",
         )
+
+
+def _power_result(bot, uid, name, running, *, persistent=False):
+    notice = ("Автозапуск " + ("включён." if running else "выключен.") + "\n") if persistent else ""
+    try:
+        with changes:
+            snapshot = asf_api.set_running(name, running)
+    except IPCError as exc:
+        return render(
+            bot,
+            uid,
+            notice + "⚠️ " + str(exc) + "\nОбновите статус аккаунтов.",
+            sys_inline_keyboard(),
+            banner="system",
+        )
+    count = sum(asf_api.power_matches(info, running) for info in snapshot.values())
+    if name == "ASF":
+        title = "Запущено" if running else "Остановлено"
+        return render(
+            bot,
+            uid,
+            f"🔌 <b>{title} · {count} из {len(snapshot)}</b>\nПроверено через ASF.",
+            sys_inline_keyboard(),
+            banner="system",
+        )
+    if not count:
+        notice += (
+            "⚠️ ASF ещё не подтвердил запуск. Нажмите «Обновить»."
+            if running
+            else "⚠️ ASF ещё не подтвердил отключение. Нажмите «Обновить»."
+        )
+    elif not running:
+        notice += "✅ ASF подтвердил остановку аккаунта."
+    info = snapshot[name]
+    if persistent:
+        # ASF watches the config directory asynchronously. Report the setting
+        # we just wrote even if the running bot has not yet reloaded its config.
+        info = dict(info, BotConfig={**(info.get("BotConfig") or {}), "Enabled": running})
+    return fleet.account_panel(bot, uid, name, info, notice)
+
+
+def persistent_power(bot, call, name, enabled):
+    uid = call.from_user.id
+    if not asf_api.power_target(name):
+        return bot.answer_callback_query(call.id, "Недопустимое имя аккаунта.")
+    bot.answer_callback_query(call.id)
+    action = "Включить автозапуск и запустить" if enabled else "Остановить и отключить автозапуск"
+
+    def apply():
+        if name not in asf_api.fetch_bots():
+            return render(bot, uid, "Аккаунт больше не найден в ASF.", sys_inline_keyboard())
+        try:
+            accounts.autostart(name, enabled)
+        except (ValueError, OSError):
+            return render(
+                bot,
+                uid,
+                "⚠️ Не удалось изменить автозапуск. Нужен локальный ASF и доступ к JSON аккаунта. Для разовой остановки нажмите «Стоп».",
+                sys_inline_keyboard(),
+                banner="system",
+            )
+        return _power_result(bot, uid, name, enabled, persistent=True)
+
+    return ask(
+        bot,
+        uid,
+        f"{action} для <b>{escaped(name, 120)}</b>?\n\nВ JSON аккаунта изменится только Enabled. Игры Idle и таймеры сохранятся. Настройка действует и после перезапуска ASF.",
+        apply,
+        danger=not enabled,
+        audit=action + " · " + name[:64],
+    )

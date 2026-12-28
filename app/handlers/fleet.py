@@ -239,6 +239,8 @@ def resolve_name(token):
 
 def _card_game(info, active, actual, steam_app):
     """Keep title and artwork paired even when Steam and ASF disagree."""
+    if not info.get("IsConnectedAndLoggedOn"):
+        return "", ""
     if actual or steam_app:
         return actual or idle_title(steam_app), steam_app
     online, farming, paused = flags(info)
@@ -266,14 +268,34 @@ def _card_game(info, active, actual, steam_app):
     return title, aid
 
 
-def menu(bot, call, name, feedback=None):
+def menu(bot, call, name, feedback=None, refresh=False):
     bot.answer_callback_query(call.id, feedback)
     uid = call.from_user.id
-    info = fetch_bots().get(name, {})
+    info = (fetch_bots(refresh=True) if refresh else fetch_bots()).get(name)
+    if not isinstance(info, dict):
+        return render(
+            bot,
+            uid,
+            "Аккаунт больше не найден в ASF.",
+            dashboard_inline_keyboard(),
+            banner="accounts",
+        )
+    return account_panel(bot, uid, name, info)
+
+
+def account_panel(bot, uid, name, info, notice=""):
     online, _, paused = flags(info)
+    running = info.get("KeepRunning", online) is True
+    enabled = (info.get("BotConfig") or {}).get("Enabled")
+    if not isinstance(enabled, bool):
+        from app.services.accounts import startup_flag
+
+        enabled = startup_flag(name)
     farmer = info.get("CardsFarmer") or {}
     games = farmer.get("CurrentGamesFarming") or []
     idle = (info.get("BotConfig") or {}).get("GamesPlayedWhileIdle") or []
+    if not online:
+        games = idle = []
     playing = [str(game.get("GameName") or game.get("AppID", "")) for game in games]
     titles = playing or [
         steam.background(idle_title, (x, True), idle_title(x)) if i == 0 else idle_title(x)
@@ -285,10 +307,12 @@ def menu(bot, call, name, feedback=None):
     active = plans.active_games().get(name)
     if active and online:
         titles = [active[1]]
-    if occupied(info):
+    if occupied(info) or not online:
         titles = []
     state = (
-        "🔴 Оффлайн"
+        "⏳ Подключение к Steam"
+        if running and not online
+        else "🔴 Оффлайн"
         if not online
         else "⏸ Библиотека занята"
         if occupied(info)
@@ -310,8 +334,12 @@ def menu(bot, call, name, feedback=None):
         text += f'\n<a href="https://steamcommunity.com/profiles/{sid}/">{escaped(nick, 96)}</a>'
     if level is not None:
         text += f" · Уровень {level}"
-    if actual:
+    if actual and online:
         text += "\nSteam · " + escaped(actual, 100)
+    if isinstance(enabled, bool):
+        text += "\n🔌 Автозапуск · " + ("вкл" if enabled else "выкл")
+    if notice:
+        text += "\n" + notice
     timers = [g for g in db.pending() if g["bot"] in (name, "ASF")]
     text += "\n⏱ Таймер: " + (
         f"{max(0, (timers[0]['end_ts'] - time.time()) / 3600):.1f} ч." if timers else "нет"
@@ -320,7 +348,9 @@ def menu(bot, call, name, feedback=None):
         bot,
         uid,
         text,
-        account_keyboard(key(name), online, paused, LIST_PAGE.get((uid, "status"), 0)),
+        account_keyboard(
+            key(name), online or running, paused, LIST_PAGE.get((uid, "status"), 0), enabled=enabled
+        ),
         banner="account",
         cover=banners.account(
             nick,

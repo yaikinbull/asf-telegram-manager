@@ -72,7 +72,7 @@ def filters(mode, page, options):
     )
 
 
-def account_keyboard(ident, online=True, paused=False, page=0):
+def account_keyboard(ident, online=True, paused=False, page=0, *, enabled=None):
     def action(label, op):
         return label, "account:" + op + ":" + ident
 
@@ -83,7 +83,12 @@ def account_keyboard(ident, online=True, paused=False, page=0):
         ],
         [action("🎮 Игры", "target"), action("⏱ Таймер", "timer")],
         [action("👻 Невидимка", "Invisible"), action("🟢 В сети", "Online")],
-        [("🔐 Guard · все", "2fa_refresh")],
+        [("🔐 Guard · все", "2fa_refresh"), action("🔄 Обновить", "refresh")],
+        [
+            action("▶️ Включить автозапуск", "enable")
+            if enabled is False
+            else action("🔌 Офлайн до включения", "disable")
+        ],
         back=f"page:status:{page}",
     )
 
