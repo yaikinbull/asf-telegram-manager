@@ -18,10 +18,14 @@ _SECRET = re.compile(
 )
 
 
-def validate(text):
+def validate(text, language="ru"):
     if not text.strip() or len(text.encode("utf-16-le")) > LIMIT * 2:
+        if language == "en":
+            return f"Enter up to {LIMIT} characters. Emoji may count as two."
         return f"Нужен текст до {LIMIT} знаков. Эмодзи могут занимать два знака."
     if _SECRET.search(text) or _SECRET.search(text.lower()):
+        if language == "en":
+            return "This looks like a code or secret. Remove it and try again."
         return "Похоже на код или секрет. Уберите его из сообщения и попробуйте снова."
     return ""
 
@@ -53,7 +57,9 @@ def submit(uid, question, *, parent=None, submission=None, language="ru"):
                 "SELECT 1 FROM demo_support WHERE uid=? AND submission=?", (uid, submission)
             ).fetchone()
         ):
-            return None, "Вопрос уже отправлен."
+            return None, (
+                "This question was already sent." if language == "en" else "Вопрос уже отправлен."
+            )
         if (
             parent is not None
             and not conn.execute(
@@ -61,16 +67,28 @@ def submit(uid, question, *, parent=None, submission=None, language="ru"):
                 (parent, uid),
             ).fetchone()
         ):
-            return None, "Предыдущий ответ больше недоступен."
+            return None, (
+                "The previous answer is no longer available."
+                if language == "en"
+                else "Предыдущий ответ больше недоступен."
+            )
         if conn.execute(
             "SELECT 1 FROM demo_support WHERE uid=? AND answer IS NULL AND question<>''", (uid,)
         ).fetchone():
-            return None, "У вас уже есть открытый вопрос."
+            return None, (
+                "You already have an open question."
+                if language == "en"
+                else "У вас уже есть открытый вопрос."
+            )
         count = conn.execute(
             "SELECT count(*) FROM demo_support WHERE uid=? AND created>?", (uid, now - DAY)
         ).fetchone()[0]
         if count >= 3:
-            return None, "За последние 24 часа вы уже отправили три обращения. Попробуйте позже."
+            return None, (
+                "You have sent three questions in the last 24 hours. Please try later."
+                if language == "en"
+                else "За последние 24 часа вы уже отправили три обращения. Попробуйте позже."
+            )
         number = conn.execute(
             """INSERT INTO demo_support(uid,created,question,parent_id,submission,language)
                VALUES(?,?,?,?,?,?)""",

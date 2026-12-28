@@ -1,6 +1,7 @@
 """Guest-only counters. One row per active guest/day, no per-user click trail."""
 
 import time
+from typing import NamedTuple
 
 from app.database import db
 
@@ -16,6 +17,9 @@ CAMPAIGNS = {
 }
 SOURCES = {**CAMPAIGNS, "direct": "Без метки", "": "Нет данных"}
 LABELS = {
+    "studio": "Планировщик",
+    "tour": "Демо за минуту",
+    "language": "Язык демо",
     "cabinet": "Личный кабинет",
     "support": "Поддержка",
     "faq": "Частые вопросы",
@@ -55,13 +59,18 @@ def prune():
         conn.execute("DELETE FROM demo_clicks WHERE day<?", (cutoff,))
 
 
+class Preference(NamedTuple):
+    theme: str
+    language: str
+
+
 def preference(uid):
     with db.connection() as conn:
         row = conn.execute(
-            "SELECT theme FROM demo_activity WHERE uid=? AND day>=? ORDER BY day DESC LIMIT 1",
+            "SELECT theme,language FROM demo_activity WHERE uid=? AND day>=? ORDER BY day DESC LIMIT 1",
             (uid, int(time.time() // 86400) - 29),
         ).fetchone()
-        return row[0] if row else None
+        return Preference(*row) if row else None
 
 
 def latest(conn, uid, day):
@@ -71,12 +80,24 @@ def latest(conn, uid, day):
     ).fetchone()
 
 
-def record(uid, theme, button=None, *, source=None, saw_plans=False):
+def record(
+    uid,
+    theme,
+    button=None,
+    *,
+    source=None,
+    saw_plans=False,
+    language="ru",
+    tour_step=0,
+    studio_step=0,
+):
     """Count only accepted interactions. Session boundaries survive process restarts."""
     now = int(time.time())
     day = now // 86400
     with db.connection() as conn:
         conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("SELECT 1 FROM demo_private WHERE uid=?", (uid,)).fetchone():
+            return
         last = latest(conn, uid, day)
         attribution = (last and last["source"]) or (source if source in CAMPAIGNS else "direct")
         new = last is None
@@ -84,12 +105,15 @@ def record(uid, theme, button=None, *, source=None, saw_plans=False):
         key = button.partition(":")[0] if button else None
         clicked = key in LABELS
         conn.execute(
-            """INSERT INTO demo_activity(day,uid,last_seen,theme,first_visit,sessions,returned,clicks,source,saw_plans)
-               VALUES(?,?,?,?,?,?,?,?,?,?)
+            """INSERT INTO demo_activity(day,uid,last_seen,theme,first_visit,sessions,returned,
+               clicks,source,saw_plans,language,tour_step,studio_step)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(day,uid) DO UPDATE SET
                last_seen=excluded.last_seen, theme=excluded.theme,
                sessions=sessions+excluded.sessions, returned=max(returned,excluded.returned),
                source=excluded.source, saw_plans=max(saw_plans,excluded.saw_plans),
+               language=excluded.language, tour_step=max(tour_step,excluded.tour_step),
+               studio_step=max(studio_step,excluded.studio_step),
                clicks=clicks+excluded.clicks""",
             (
                 day,
@@ -102,6 +126,9 @@ def record(uid, theme, button=None, *, source=None, saw_plans=False):
                 clicked,
                 attribution,
                 saw_plans,
+                "en" if language == "en" else "ru",
+                tour_step,
+                studio_step,
             ),
         )
         if clicked:
@@ -167,3 +194,31 @@ def acquisition(days):
             (start, end, start * 86400, (end + 1) * 86400),
         ).fetchall()
     return [(SOURCES.get(key, "Нет данных"), n, seen, joined) for key, n, seen, joined in rows]
+
+
+def journey(days):
+    """Independent per-guest reach metrics. No personal plans are read."""
+    if days not in DAYS:
+        raise ValueError("Invalid period")
+    end = int(time.time() // 86400)
+    start = end - days + 1
+    with db.connection() as conn:
+        return dict(
+            conn.execute(
+                """WITH visits AS (
+                SELECT uid, max(day) last, max(tour_step) tour, max(studio_step) studio,
+                       max(saw_plans) plans
+                FROM demo_activity WHERE day BETWEEN ? AND ? GROUP BY uid)
+            SELECT count(*) guests, count(CASE WHEN a.language='en' THEN 1 END) english,
+                   count(CASE WHEN tour>=1 THEN 1 END) started,
+                   count(CASE WHEN tour>=4 THEN 1 END) played,
+                   count(CASE WHEN studio>=1 THEN 1 END) opened,
+                   count(CASE WHEN studio>=2 THEN 1 END) planned,
+                   count(CASE WHEN studio>=3 THEN 1 END) saved,
+                   count(CASE WHEN plans THEN 1 END) pricing,
+                   count(w.id) joined
+            FROM visits v JOIN demo_activity a ON a.uid=v.uid AND a.day=v.last
+            LEFT JOIN demo_waitlist w ON w.uid=v.uid AND w.created>=? AND w.created<? AND w.source<>''""",
+                (start, end, start * 86400, (end + 1) * 86400),
+            ).fetchone()
+        )

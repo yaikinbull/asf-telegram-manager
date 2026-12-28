@@ -81,6 +81,7 @@ def show(bot, uid, days=7, section="overview"):
                     "owner:list:all:0",
                 ),
             ],
+            [("🎯 Путь гостя", f"owner:journey:{days}")],
             [("📬 Поддержка" + (f" · {unanswered}" if unanswered else ""), "owner:desk:open:0")],
             back="settings",
         ),
@@ -253,7 +254,7 @@ def route(bot, call):
         bot.answer_callback_query(call.id)
         waitlist.set_alerts(alerts[1] == "1")
         return _requests(bot, uid, alerts[2], int(alerts[3]))
-    section = re.fullmatch(r"owner:(overview|buttons|traffic|links):(1|7|30)", data)
+    section = re.fullmatch(r"owner:(overview|buttons|traffic|links|journey):(1|7|30)", data)
     listing = re.fullmatch(r"owner:list:(all|new|free|plus|pro):([0-9]{1,8})", data)
     entry = re.fullmatch(
         r"owner:entry:([1-9][0-9]{0,17}):(all|new|free|plus|pro):([0-9]{1,8})", data
@@ -267,6 +268,8 @@ def route(bot, call):
     bot.answer_callback_query(call.id)
     if section:
         days = int(section[2])
+        if section[1] == "journey":
+            return _journey(bot, uid, days)
         if section[1] == "traffic":
             return _traffic(bot, uid, days)
         if section[1] == "links":
@@ -283,4 +286,52 @@ def route(bot, call):
         mark[4],
         int(mark[5]),
         "" if updated else "Заявка изменилась или отозвана.",
+    )
+
+
+def _journey(bot, uid, days):
+    data = audience.journey(days)
+    guests = data["guests"]
+    period = "Сегодня" if days == 1 else f"{days} дней"
+    lines = [
+        f"🎯 <b>Путь гостя · {period}</b>",
+        f"Гостей {guests}  ·  RU {guests - data['english']}  ·  EN {data['english']}",
+        "",
+    ]
+    for key, label in (
+        ("started", "Открыли демо за минуту"),
+        ("played", "Запустили таймер в демо"),
+        ("opened", "Открыли планировщик"),
+        ("planned", "Собрали или открыли план"),
+        ("saved", "Сохранили план"),
+        ("pricing", "Посмотрели тарифы"),
+        ("joined", "Оставили заявку"),
+    ):
+        count = data[key]
+        percent = round(100 * count / max(guests, 1))
+        lines.append(f"{label} · <b>{count}</b> ({percent}%)")
+    lines.extend(
+        [
+            "",
+            "Считаем уникальных гостей за период по UTC. Шаги могут идти в разном порядке. Заявки учитываются до отзыва. Язык берём по последнему визиту.",
+        ]
+    )
+    if not config.DEMO_ANALYTICS:
+        lines.append("\nСбор статистики выключен.")
+    return render(
+        bot,
+        uid,
+        "\n".join(lines),
+        keyboard(
+            [
+                (
+                    ("✓ " if n == days else "") + ("Сегодня" if n == 1 else f"{n} дн."),
+                    f"owner:journey:{n}",
+                )
+                for n in audience.DAYS
+            ],
+            [("🔄 Обновить", f"owner:journey:{days}")],
+            back=f"owner:overview:{days}",
+        ),
+        banner="stats",
     )

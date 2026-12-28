@@ -8,7 +8,7 @@ from app import config
 from app.handlers.common import render
 from app.handlers.confirmation import ask
 from app.handlers.state import USER_WIZARD
-from app.handlers.support import FAQ, literal
+from app.handlers.support import FAQ, FAQ_EN, literal
 from app.keyboards.main_kb import keyboard
 from app.services import support
 
@@ -87,6 +87,8 @@ def _view(bot, uid, item, index):
     number = item["id"]
     body = f"📬 <b>Обращение №{number}</b>\n\n{literal(item['question'])}"
     rows = []
+    if item["language"] == "en":
+        body += "\n\nЯзык гостя · English"
     if item["parent_id"]:
         rows.append([(f"Уточнение к №{item['parent_id']}", f"owner:ticket:{item['parent_id']}")])
     if item["answer"]:
@@ -104,16 +106,25 @@ def _view(bot, uid, item, index):
 
 
 def _publish(bot, uid, number, text):
+    ticket = support.get(number, uid=uid)
+    english = ticket and ticket["language"] == "en"
     recipient = support.answer(uid, number, text)
     if recipient is None:
         return _list(bot, uid, notice="Обращение удалено или ответ уже сохранён.")
     try:
         bot.send_message(
             recipient,
-            f"📬 <b>Ответ PULSE · №{number}</b>\n\n{literal(text)}\n\nИстория в /support",
+            (
+                f"📬 <b>PULSE reply · №{number}</b>\n\n{literal(text)}\n\nHistory in /support"
+                if english
+                else f"📬 <b>Ответ PULSE · №{number}</b>\n\n{literal(text)}\n\nИстория в /support"
+            ),
             parse_mode="HTML",
             disable_web_page_preview=True,
-            reply_markup=keyboard([("📖 Открыть ответ", f"demo:read:{number}")], back=None),
+            reply_markup=keyboard(
+                [("📖 Open reply" if english else "📖 Открыть ответ", f"demo:read:{number}")],
+                back=None,
+            ),
         )
         notice = f"✅ Ответ на вопрос №{number} отправлен."
     except Exception:  # noqa: BLE001 - delivery status is uncertain, never retry a reply
@@ -187,4 +198,4 @@ def route(bot, call):
             keyboard(back=f"owner:ticket:{number}"),
             banner="help",
         )
-    return preview(bot, uid, number, FAQ[key][1])
+    return preview(bot, uid, number, (FAQ_EN if item["language"] == "en" else FAQ)[key][1])

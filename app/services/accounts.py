@@ -15,6 +15,14 @@ def get_bot_names():
     ]
 
 
+def listed_bots():
+    """IPC can still list and stop accounts if the local directory isn't readable."""
+    try:
+        return get_bot_names()
+    except OSError:
+        return []
+
+
 def update_idle_config(bot_name, app_ids_str, mode="set"):
     targets = get_bot_names() if bot_name == "ASF" else [bot_name]
     known = set(get_bot_names())

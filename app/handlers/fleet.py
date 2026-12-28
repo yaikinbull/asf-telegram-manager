@@ -22,7 +22,7 @@ from app.keyboards.main_kb import (
 )
 from app.services import cards as banners
 from app.services import plans, steam
-from app.services.accounts import get_bot_names
+from app.services.accounts import listed_bots
 from app.services.asf_api import IPCError, display_bots as fetch_bots, send_asf_command
 from app.services.fleet import flags, occupied, idle_title, page_of, select, status
 from app.services.games import cover as game_cover
@@ -63,7 +63,7 @@ def show(bot, uid, mid=None, mode="status", page=0, query=None):
             )
         result = {}
     if mode != "status":
-        result = {n: result.get(n, {}) for n in sorted(set(get_bot_names()) | result.keys())}
+        result = {n: result.get(n, {}) for n in sorted(set(listed_bots()) | result.keys())}
     names, page, count = select(result, options["bot_filter"], page, query)
     LIST_PAGE[uid, mode] = page
     labels = {}
@@ -231,7 +231,7 @@ def route(bot, call):
 
 
 def resolve_name(token):
-    match = next((n for n in get_bot_names() if key(n) == token), None)
+    match = next((n for n in listed_bots() if key(n) == token), None)
     if match is not None:
         return match
     return next((n for n in fetch_bots() if key(n) == token), None)

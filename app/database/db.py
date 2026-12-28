@@ -21,9 +21,14 @@ def connection():
 
 def claim_demo_visit(uid):
     with connection() as conn:
-        return conn.execute(
-            "INSERT OR IGNORE INTO demo_visitors(uid) VALUES (?)", (uid,)
-        ).rowcount == 1
+        return (
+            conn.execute(
+                """INSERT OR IGNORE INTO demo_visitors(uid)
+               SELECT ? WHERE NOT EXISTS (SELECT 1 FROM demo_private WHERE uid=?)""",
+                (uid, uid),
+            ).rowcount
+            == 1
+        )
 
 
 def release_demo_visit(uid):
@@ -58,6 +63,13 @@ def initialize():
           source TEXT NOT NULL, reviewed INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS demo_visitors (uid INTEGER PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS demo_private (uid INTEGER PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS demo_studio (
+          uid INTEGER PRIMARY KEY, revision TEXT NOT NULL, updated INTEGER NOT NULL,
+          games TEXT NOT NULL, days INTEGER NOT NULL, start INTEGER NOT NULL,
+          duration INTEGER NOT NULL, offset INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS studio_expiry ON demo_studio(updated);
         CREATE TABLE IF NOT EXISTS timers (
           id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL,
           bot_name TEXT NOT NULL, action TEXT NOT NULL, execute_at REAL NOT NULL,
@@ -186,7 +198,16 @@ def initialize():
         if "source" not in guest_columns:
             conn.execute("ALTER TABLE demo_activity ADD COLUMN source TEXT NOT NULL DEFAULT ''")
         if "saw_plans" not in guest_columns:
-            conn.execute("ALTER TABLE demo_activity ADD COLUMN saw_plans INTEGER NOT NULL DEFAULT 0")
+            conn.execute(
+                "ALTER TABLE demo_activity ADD COLUMN saw_plans INTEGER NOT NULL DEFAULT 0"
+            )
+        for field in ("tour_step", "studio_step"):
+            if field not in guest_columns:
+                conn.execute(
+                    f"ALTER TABLE demo_activity ADD COLUMN {field} INTEGER NOT NULL DEFAULT 0"
+                )
+        if "language" not in guest_columns:
+            conn.execute("ALTER TABLE demo_activity ADD COLUMN language TEXT NOT NULL DEFAULT 'ru'")
         if "queue" not in {r["name"] for r in conn.execute("PRAGMA table_info(game_plans)")}:
             conn.execute("ALTER TABLE game_plans ADD COLUMN queue TEXT NOT NULL DEFAULT '[]'")
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(settings)")}

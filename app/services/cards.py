@@ -1,5 +1,6 @@
 """Render PULSE Telegram panels in memory. All geometry is in 960 × 420 pixels."""
 
+import math
 import time
 from functools import lru_cache
 from io import BytesIO
@@ -124,7 +125,9 @@ def farm(total, online, farming, paused, cpu, ram, *, clock=None, english=False,
         return None
 
 
-def account(nick, level, avatar, status, game, online, *, cover=None, clock=None, accent=LIME):
+def account(
+    nick, level, avatar, status, game, online, *, cover=None, clock=None, accent=LIME, english=False
+):
     if Image is None:
         return None
     try:
@@ -135,7 +138,7 @@ def account(nick, level, avatar, status, game, online, *, cover=None, clock=None
             fade = _gradient(SIZE, (0, 0, 0), (255, 255, 255), True).getchannel("R")
             im.paste(scene, (0, 0), fade.point(lambda i: min(222, max(0, (i - 60) * 1.25))))
             im.paste(INK, (0, 0, 960, 85), Image.new("L", (960, 85), 155))
-        d = _header(im, "ПРОФИЛЬ STEAM", clock)
+        d = _header(im, "STEAM PROFILE" if english else "ПРОФИЛЬ STEAM", clock)
         accent = accent if online else CORAL
         portrait = _picture(avatar, 1024)
         if portrait:
@@ -150,7 +153,7 @@ def account(nick, level, avatar, status, game, online, *, cover=None, clock=None
         _text(d, 240, 222, status, 27, accent, 660)
         if level is not None:
             d.rectangle((797, 132, 920, 184), INK)
-            _text(d, 859, 158, f"Ур. {level}", 22, WHITE, 115, "mm")
+            _text(d, 859, 158, ("Lv. " if english else "Ур. ") + str(level), 22, WHITE, 115, "mm")
         strip = im.crop((40, 290, 920, 384)).filter(ImageFilter.GaussianBlur(12))
         im.paste(Image.blend(strip, Image.new("RGB", strip.size, "#191f22"), 0.8), (40, 290))
         d.line((40, 290, 920, 290), "#606769")
@@ -162,7 +165,7 @@ def account(nick, level, avatar, status, game, online, *, cover=None, clock=None
             d,
             228 if art else 70,
             337,
-            game or "Нет активной игры",
+            game or ("No active game" if english else "Нет активной игры"),
             31,
             WHITE if game else MUTED,
             659 if art else 815,
@@ -356,34 +359,36 @@ def public_rank(level, xp, badges, accent, english, *, sample=False):
         return None
 
 
-def demo(title, accent):
+def demo(title, accent, *, english=False):
     """Fixed public artwork. No private cover, avatar or system readings."""
     if Image is None:
         return None
     try:
         im = Image.new("RGB", SIZE, INK)
-        d = _header(im, "УЧЕБНАЯ ФЕРМА", "DEMO")
+        d = _header(im, "PRACTICE FARM" if english else "УЧЕБНАЯ ФЕРМА", "DEMO")
         for idx, height in enumerate((62, 102, 171, 89, 145, 216, 134, 178)):
             x = 628 + idx * 38
             d.rectangle((x, 342 - height, x + 23, 342), accent if idx in (2, 5, 7) else RULE)
         _text(d, 39, 204, title, 55, WHITE, 550)
-        _text(d, 42, 294, "Пробный режим", 30, accent, 520)
+        _text(d, 42, 294, "Practice mode" if english else "Пробный режим", 30, accent, 520)
         return _jpeg(im, "demo")
     except (OSError, ValueError, RuntimeError):
         return None
 
 
-def launch(title, accent):
+def launch(title, accent, *, english=False):
     """Reusable launch cards; never put guest identifiers in the Telegram media cache."""
     if Image is None:
         return None
     try:
         im = Image.new("RGB", SIZE, INK)
-        d = _header(im, "РАННИЙ ДОСТУП", "PULSE")
+        d = _header(im, "EARLY ACCESS" if english else "РАННИЙ ДОСТУП", "PULSE")
         levels = {"PULSE Free": 1, "PULSE Plus": 2, "PULSE Pro": 3}
         count = levels.get(title, 3)
         _text(d, 40, 205, title, 53, WHITE, 550)
         subtitle = "Без оплаты" if title in ("Личный кабинет", "Лист ожидания") else "До запуска"
+        if english:
+            subtitle = "Free to join" if title in ("My account", "Waitlist") else "Before launch"
         _text(d, 42, 293, subtitle, 30, accent, 535)
         for i in range(3):
             x = 611 + i * 73
@@ -396,15 +401,15 @@ def launch(title, accent):
         return None
 
 
-def support(accent):
+def support(accent, *, english=False):
     """Two overlapping dialogue bubbles in the guest's colour theme."""
     if Image is None:
         return None
     try:
         im = Image.new("RGB", SIZE, INK)
-        d = _header(im, "ПОМОЩЬ", "FAQ")
-        _text(d, 40, 196, "Поддержка", 66, WHITE, 521)
-        _text(d, 43, 278, "Вопросы и ответы", 33, accent, 525)
+        d = _header(im, "HELP" if english else "ПОМОЩЬ", "FAQ")
+        _text(d, 40, 196, "Support" if english else "Поддержка", 66, WHITE, 521)
+        _text(d, 43, 278, "Questions & answers" if english else "Вопросы и ответы", 33, accent, 525)
         d.rounded_rectangle((591, 138, 821, 274), 34, fill=RULE)
         d.polygon([(627, 268), (627, 309), (682, 268)], fill=RULE)
         for y, end in [(178, 774), (209, 674)]:
@@ -414,5 +419,79 @@ def support(accent):
         for x in (751, 798, 845):
             d.ellipse((x - 11, 262, x + 11, 284), fill=INK)
         return _jpeg(im, "support")
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def studio(accent, english):
+    """Reusable studio cover. Never draw private game or schedule data here."""
+    if Image is None:
+        return None
+    try:
+        im = Image.new("RGB", SIZE, INK)
+        d = _header(im, "STUDIO", "7 DAYS" if english else "7 ДНЕЙ")
+        _text(d, 38, 182, "My plan" if english else "Мой план", 66, WHITE, 450)
+        _text(d, 42, 261, "Weekly planner" if english else "План на неделю", 32, accent, 450)
+        for i in range(8):
+            x = 515 + i * 57
+            d.line((x, 135, x, 345), RULE, 2)
+            d.line((x, 130, x, 143), MUTED, 2)
+        for i, (start, width) in enumerate(((0, 3), (2, 4), (4, 3))):
+            x, y = 520 + start * 57, 162 + i * 62
+            d.rectangle((x, y, x + width * 57 - 10, y + 38), accent if i == 1 else "#354148")
+            for j in range(1, width):
+                d.line((x + j * 57 - 5, y + 5, x + j * 57 - 5, y + 33), INK, 2)
+        x = 758
+        d.polygon(((x - 10, 116), (x + 10, 116), (x, 130)), WHITE)
+        d.line((x, 124, x, 351), WHITE, 2)
+        for i in range(5):
+            d.rectangle((44 + i * 40, 331, 74 + i * 40, 339), accent if i < 3 else RULE)
+        return _jpeg(im, "studio")
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def tour(step, accent, english):
+    """Finite set of tutorial frames. The countdown lives only in the caption."""
+    if Image is None or step not in range(1, 6):
+        return None
+    primary = (
+        ("Аккаунт", "Игра", "Таймер", "В игре", "Готово"),
+        ("Account", "Game", "Timer", "Playing", "Done"),
+    )
+    secondary = (
+        (
+            "Выберите профиль",
+            "Выберите игру",
+            "Подтвердите запуск",
+            "Игра запущена",
+            "Тренировка пройдена",
+        ),
+        ("Pick a profile", "Choose a game", "Confirm the start", "Timer started", "Tour complete"),
+    )
+    try:
+        im = Image.new("RGB", SIZE, INK)
+        d = _header(im, "QUICK TOUR" if english else "ДЕМО ЗА МИНУТУ", "DEMO")
+        _text(d, 39, 177, primary[english][step - 1], 68, WHITE, 482)
+        _text(d, 43, 261, secondary[english][step - 1], 31, accent, 500)
+        for i in range(3):
+            x = 43 + i * 134
+            d.rectangle((x, 327, x + 120, 335), accent if i < step else RULE)
+        cx, cy = 754, 248
+        for i in range(60):
+            a = i * math.tau / 60
+            inner = 113 if i % 5 else 104
+            d.line(
+                [(cx + math.sin(a) * r, cy - math.cos(a) * r) for r in (inner, 133)],
+                accent if i < min(step, 3) * 20 else RULE,
+                5 if i % 5 == 0 else 3,
+            )
+        if step == 5:
+            d.line([(697, 250), (736, 286), (811, 212)], accent, 18, joint="curve")
+        elif step == 4:
+            d.polygon(((720, 193), (811, 248), (720, 303)), accent)
+        else:
+            _text(d, cx, cy, f"0{step}", 84, WHITE, 183, "mm")
+        return _jpeg(im, "tour")
     except (OSError, ValueError, RuntimeError):
         return None

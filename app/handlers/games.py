@@ -79,6 +79,15 @@ def play_game(bot, call, favorite=None):
         t_bot = TARGET_BOT[chat_id, call.message.message_id]
         bot.answer_callback_query(call.id, "Требуется подтверждение")
 
+        prompt = f"Изменить Idle для {html.escape(t_bot)} — {html.escape(title)}?"
+        if key == "stop":
+            who = "всех аккаунтов" if t_bot == "ASF" else html.escape(t_bot)
+            prompt = (
+                f"Остановить игру и очистить Idle для {who}?\n\n"
+                "Это не отключает аккаунт от Steam. Для выхода откройте "
+                "«Аккаунты» → нужный бот → «Стоп» или «Офлайн до включения»."
+            )
+
         def apply_game():
             plans.check_launch(t_bot, app_id)
             res = execute(f"play {t_bot} {app_id}")
@@ -102,7 +111,7 @@ def play_game(bot, call, favorite=None):
         ask(
             bot,
             chat_id,
-            f"Изменить Idle для {html.escape(t_bot)} — {html.escape(title)}?",
+            prompt,
             apply_game,
             audit="Управление игрой",
             cover=cover(app_id),

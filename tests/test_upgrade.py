@@ -293,7 +293,7 @@ def test_adaptive_delay_background(isolated):
 def test_power_validation(isolated, monkeypatch):
     from app.handlers import bots
 
-    monkeypatch.setattr(bots, "get_bot_names", lambda: ["demo"])
+    monkeypatch.setattr(bots, "listed_bots", lambda: ["demo"])
     monkeypatch.setattr(bots, "display_bots", lambda: {})
     power = Mock(return_value={"demo": {"IsConnectedAndLoggedOn": False, "KeepRunning": False}})
     monkeypatch.setattr(bots.asf_api, "set_running", power)
@@ -520,3 +520,59 @@ def test_stopped_card_has_no_cached_steam_game(isolated, monkeypatch):
     assert "Оффлайн" in text and "Dota" not in text and "Old Game" not in text
     assert fleet.banners.account.call_args.args[4] == ""
     assert "Включить автозапуск" in str(fleet.render.call_args.args[3].to_dict())
+
+
+def test_game_stop_disambiguates_idle_and_sign_out(isolated, monkeypatch):
+    from app.handlers import games
+
+    ask = Mock()
+    monkeypatch.setattr(games, "ask", ask)
+    monkeypatch.setattr(games, "TARGET_BOT", {(1, 7): "ASF"})
+    monkeypatch.setattr(games, "execute", Mock())
+    monkeypatch.setattr(games, "update_idle_config", Mock())
+    games.play_game(Mock(), call("game_stop"))
+    prompt = ask.call_args.args[2]
+    assert "всех аккаунтов" in prompt and "Офлайн до включения" in prompt
+    games.execute.assert_not_called()
+    games.update_idle_config.assert_not_called()
+
+
+def test_ipc_stop_without_directory_permission(isolated, monkeypatch):
+    from app.handlers import access, callbacks, common, fleet
+    from app.keyboards.bots_kb import key
+    from app.services import accounts, asf_api
+    from app import config
+
+    monkeypatch.setattr(access, "ADMIN_IDS", (1, 2))
+    monkeypatch.setattr(config, "PUBLIC_DEMO", False)
+    monkeypatch.setattr(config, "VIEWER_IDS", (2,))
+    monkeypatch.setattr(accounts, "get_bot_names", Mock(side_effect=PermissionError))
+    monkeypatch.setattr(fleet, "account_panel", Mock())
+    info = {"KeepRunning": True, "IsConnectedAndLoggedOn": False}
+    stopped = {"KeepRunning": False, "IsConnectedAndLoggedOn": False}
+    monkeypatch.setattr(asf_api, "_display", None)
+    monkeypatch.setattr(
+        asf_api,
+        "_request",
+        Mock(
+            side_effect=[
+                {"Result": {"Основа": info}},
+                {"Success": True},
+                {"Result": {"Основа": stopped}},
+            ]
+        ),
+    )
+    bot = Mock()
+    tap = access.admin_only(bot, callbacks.handle_callbacks, callback=True)
+    data = "account:stop:" + key("Основа")
+    common.remember(1, 7)
+    common.remember(2, 7)
+    tap(call(data, uid=2))
+    asf_api._request.assert_not_called()
+    tap(call(data))
+    assert asf_api._request.call_count == 3
+    assert asf_api._request.call_args_list[1].args[1].endswith("/Stop")
+    assert fleet.account_panel.call_args.args[3] == stopped
+    assert "подтвердил" in fleet.account_panel.call_args.args[4]
+    with pytest.raises(PermissionError):
+        accounts.update_idle_config("ASF", "0")

@@ -11,64 +11,134 @@ from app.services import waitlist
 ACTIONS = {"cabinet", "tariffs", "plan", "join", "leave", "withdraw"}
 
 
-def _account(user, entry, notice):
-    name = " ".join((getattr(user, "first_name", None) or "Гость").split())[:48]
+ENGLISH = {
+    "free": ("Free", "1 account", "Game selection and a simple timer"),
+    "plus": ("Plus", "up to 5 accounts", "Schedules and reports per account"),
+    "pro": ("Pro", "up to 20 accounts", "Groups, bulk actions and detailed reports"),
+}
+
+
+def _account(user, entry, notice, t):
+    name = " ".join((getattr(user, "first_name", None) or t("Гость", "Guest")).split())[:48]
     body = [
-        f"👤 <b>{escape(name)}</b> · 3 учебных аккаунта",
-        "Подписка не активна · реальных слотов нет",
-        "Баланс 0 ₽ · платежи закрыты",
+        t(
+            f"👤 <b>{escape(name)}</b> · 3 учебных аккаунта",
+            f"👤 <b>{escape(name)}</b> · 3 practice accounts",
+        ),
+        t("Подписка не активна · реальных слотов нет", "No active subscription or live slots"),
+        t("Баланс 0 ₽ · платежи закрыты", "Balance 0 ₽ · payments closed"),
         "",
     ]
-    rows = []
+    rows = [
+        [
+            (t("📆 Мой план", "📆 My plan"), "studio"),
+            (t("⏱ Демо за минуту", "⏱ Quick tour"), "tour"),
+        ]
+    ]
     if entry:
         name = waitlist.PLANS[entry["plan"]][0]
         body.extend(
             [
-                f"✅ <b>В листе ожидания · {name}</b>",
-                f"Заявка №{entry['id']} от {waitlist.date(entry['created'])}",
-                "Можно поменять тариф без потери даты заявки.",
+                t(f"✅ <b>В листе ожидания · {name}</b>", f"✅ <b>On the waitlist · {name}</b>"),
+                t(
+                    f"Заявка №{entry['id']} от {waitlist.date(entry['created'])}",
+                    f"Request №{entry['id']} · {waitlist.date(entry['created'])}",
+                ),
+                t(
+                    "Можно поменять тариф без потери даты заявки.",
+                    "Changing plans keeps your signup date.",
+                ),
             ]
         )
-        rows.append([("⭐ Изменить тариф", "tariffs"), ("Отозвать заявку", f"leave:{entry['id']}")])
+        rows.append(
+            [
+                (t("⭐ Изменить тариф", "⭐ Change plan"), "tariffs"),
+                (t("Отозвать заявку", "Withdraw"), f"leave:{entry['id']}"),
+            ]
+        )
     else:
-        body.append("Выберите интересующий тариф, чтобы попасть в лист ожидания.")
-        rows.append([("⭐ Сравнить тарифы", "tariffs")])
-    rows.append([("📖 Поддержка", "support")])
+        body.append(
+            t(
+                "Выберите интересующий тариф, чтобы попасть в лист ожидания.",
+                "Choose a plan to join the waitlist.",
+            )
+        )
+        rows.append([(t("⭐ Сравнить тарифы", "⭐ Compare plans"), "tariffs")])
+    rows.append(
+        [
+            (t("📖 Поддержка", "📖 Support"), "support"),
+            (t("🔐 Мои данные", "🔐 My data"), "privacy"),
+        ]
+    )
     if notice:
         body.extend(["", notice])
-    return "Личный кабинет", "\n".join(body), rows, "home"
+    return t("Личный кабинет", "My account"), "\n".join(body), rows, "home"
 
 
-def _tariffs(entry):
-    lines = ["<b>Предварительные варианты</b> · цены пока не объявлены.", ""]
+def _tariffs(entry, t):
+    lines = [
+        t(
+            "<b>Предварительные варианты</b> · цены пока не объявлены.",
+            "<b>Proposed plans</b> · pricing has not been announced.",
+        ),
+        "",
+    ]
     buttons = []
-    for key, (name, slots, feature) in waitlist.PLANS.items():
+    for key, (name, slots, feature) in t(waitlist.PLANS, ENGLISH).items():
         selected = entry and entry["plan"] == key
         lines.append(f"<b>{name}</b> · {slots}\n{feature}\n")
         buttons.append((("✓ " if selected else "") + name, "plan:" + key))
-    lines.append("Выберите вариант, чтобы узнать об участии.")
-    return "Тарифы", "\n".join(lines), [buttons], "cabinet"
+    lines.append(t("Выберите вариант, чтобы узнать об участии.", "Select a plan for details."))
+    return t("Тарифы", "Plans"), "\n".join(lines), [buttons], "cabinet"
 
 
-def _plan(key, entry, preview):
-    name, slots, feature = waitlist.PLANS[key]
+def _plan(key, entry, preview, state):
+    t = state.tr
+    name, slots, feature = t(waitlist.PLANS, ENGLISH)[key]
     body = [f"⭐ <b>{name}</b> · {slots}", feature, ""]
     rows = []
     if preview:
-        body.append("Просмотр администратора. Реальные заявки доступны только гостям.")
-    elif entry and entry["plan"] == key:
-        body.append("✅ Вы уже в листе ожидания на этот тариф.")
-    else:
-        body.append("Заявка бесплатна. Она не включает подписку и не требует данных Steam.")
         body.append(
-            "После подтверждения владелец увидит Telegram ID, @username при наличии, "
-            "тариф и дату заявки"
-            + (", а также источник перехода." if config.DEMO_ANALYTICS else ".")
+            t(
+                "Просмотр администратора. Реальные заявки доступны только гостям.",
+                "Administrator preview. Only guests can join the waitlist.",
+            )
         )
-        body.append("Эти данные хранятся до отзыва заявки в кабинете.")
-        label = "✅ Сменить на " + name if entry else "✅ В лист ожидания"
+    elif entry and entry["plan"] == key:
+        body.append(
+            t("✅ Вы уже в листе ожидания на этот тариф.", "✅ You are already on this waitlist.")
+        )
+    else:
+        body.append(
+            t(
+                "Заявка бесплатна. Она не включает подписку и не требует данных Steam.",
+                "Joining is free. No subscription or Steam details are required.",
+            )
+        )
+        body.append(
+            t(
+                "После подтверждения владелец увидит Telegram ID, @username при наличии, тариф и дату заявки",
+                "After confirmation, the owner sees your Telegram ID, @username if available, plan and request date",
+            )
+            + (
+                t(", а также источник перехода.", ", and referral source.")
+                if config.DEMO_ANALYTICS and not state.private
+                else "."
+            )
+        )
+        body.append(
+            t(
+                "Эти данные хранятся до отзыва заявки в кабинете.",
+                "These details are kept until you withdraw in My account.",
+            )
+        )
+        label = (
+            t("✅ Сменить на ", "✅ Switch to ") + name
+            if entry
+            else t("✅ В лист ожидания", "✅ Join waitlist")
+        )
         rows.append([(label, "join:" + key)])
-    rows.append([("👤 Мой кабинет", "cabinet")])
+    rows.append([(t("👤 Мой кабинет", "👤 My account"), "cabinet")])
     return "PULSE " + name, "\n".join(body), rows, "tariffs"
 
 
@@ -87,7 +157,8 @@ def notify_request(bot, entry):
     )
 
 
-def screen(user, action, after_render):
+def screen(user, state, action, after_render):
+    t = state.tr
     key, _, arg = action.partition(":")
     preview = user.id in config.ADMIN_IDS
     try:
@@ -95,32 +166,53 @@ def screen(user, action, after_render):
             entry = waitlist.join(user, arg)
             if entry["created_now"]:
                 after_render.append((notify_request, entry))
-            return _account(user, entry, "Заявка сохранена.")
+            return _account(user, entry, t("Заявка сохранена.", "Request saved."), t)
         if key == "withdraw" and not preview:
             waitlist.withdraw(user.id, int(arg))
-            return _account(user, waitlist.get(user.id), "Заявка отозвана.")
+            return _account(
+                user, waitlist.get(user.id), t("Заявка отозвана.", "Request withdrawn."), t
+            )
         entry = None if preview else waitlist.get(user.id)
         if key == "leave" and entry and entry["id"] == int(arg):
             return (
-                "Лист ожидания",
-                f"Удалить заявку №{entry['id']}? При повторной записи дата изменится.",
-                [[("❌ Да, удалить", "withdraw:" + arg), ("Отмена", "cabinet")]],
+                t("Лист ожидания", "Waitlist"),
+                t(
+                    f"Удалить заявку №{entry['id']}? При повторной записи дата изменится.",
+                    f"Withdraw request №{entry['id']}? Joining again will change your signup date.",
+                ),
+                [
+                    [
+                        (t("❌ Да, удалить", "❌ Remove"), "withdraw:" + arg),
+                        (t("Отмена", "Cancel"), "cabinet"),
+                    ]
+                ],
                 "cabinet",
             )
         if key == "tariffs":
-            return _tariffs(entry)
+            return _tariffs(entry, t)
         if key == "plan":
-            return _plan(arg, entry, preview)
+            return _plan(arg, entry, preview, state)
         return _account(
-            user, entry, "Просмотр администратора. Запись отключена." if preview else ""
+            user,
+            entry,
+            t(
+                "Просмотр администратора. Запись отключена.",
+                "Administrator preview. Signups disabled.",
+            )
+            if preview
+            else "",
+            t,
         )
     except sqlite3.Error as exc:
         logging.getLogger("asf_manager").warning(
             "Guest cabinet unavailable (%s)", type(exc).__name__
         )
         return (
-            "Личный кабинет",
-            "Не удалось проверить статус заявки. Откройте кабинет ещё раз.",
-            [[("🔄 Проверить", "cabinet")]],
+            t("Личный кабинет", "My account"),
+            t(
+                "Не удалось проверить статус заявки. Откройте кабинет ещё раз.",
+                "Request status unavailable. Please open My account again.",
+            ),
+            [[(t("🔄 Проверить", "🔄 Check"), "cabinet")]],
             "home",
         )

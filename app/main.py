@@ -11,7 +11,7 @@ from app.database import db
 from app.handlers.access import admin_only
 from app.handlers.callbacks import handle_callbacks
 from app.handlers.start import handle_message
-from app.services import audience, inventory, backups, recap, support
+from app.services import audience, inventory, backups, recap, studio, support
 from app.services.logging_setup import setup_logging
 from app.services.monitor import monitor_asf, notify
 from app.services.releases import maintain
@@ -35,6 +35,7 @@ def maintenance(bot, stop, log):
         if today != cleaned_day:
             try:
                 support.prune()
+                studio.prune()
                 audience.prune()
                 cleaned_day = today
             except Exception:
@@ -55,6 +56,22 @@ def maintenance(bot, stop, log):
             inventory.scheduled(send, stop)
         except Exception:
             log.warning("Inventory scheduler failed")
+
+
+def guest_commands(english=False):
+    items = [
+        ("start", "Открыть панель", "Open dashboard"),
+        ("demo", "Попробовать демо", "Try the demo"),
+        ("studio", "План игр и календарь", "Game planner and calendar"),
+        ("tour", "Демо за минуту", "One-minute tour"),
+        ("language", "Язык демо · Language", "Demo language"),
+        ("privacy", "Мои данные и приватность", "My data and privacy"),
+        ("cabinet", "Личный кабинет и заявка", "My account and request"),
+        ("tariffs", "Сравнить тарифы", "Compare plans"),
+        ("support", "Вопросы и поддержка", "FAQ and support"),
+        ("help", "Помощь", "Help"),
+    ]
+    return [types.BotCommand(key, en if english else ru) for key, ru, en in items]
 
 
 def main():
@@ -99,16 +116,11 @@ def main():
             ]
             if PUBLIC_DEMO:
                 preview = types.BotCommand("demo", "Попробовать демо")
-                bot.set_my_commands(
-                    [
-                        types.BotCommand("start", "Открыть панель"),
-                        preview,
-                        types.BotCommand("cabinet", "Личный кабинет и заявка"),
-                        types.BotCommand("tariffs", "Сравнить тарифы"),
-                        types.BotCommand("support", "Вопросы и поддержка"),
-                        types.BotCommand("help", "Помощь"),
-                    ]
-                )
+                bot.set_my_commands(guest_commands())
+                try:
+                    bot.set_my_commands(guest_commands(english=True), language_code="en")
+                except Exception:
+                    log.warning("English command registration failed")
                 for uid in ADMIN_IDS:
                     try:
                         bot.set_my_commands(
@@ -125,6 +137,8 @@ def main():
                         log.warning("Private command registration failed")
             else:
                 bot.set_my_commands(commands)
+                # If a deployment turns off the public demo, replace its old EN menu too.
+                bot.set_my_commands(commands, language_code="en")
         except Exception:
             log.warning("Telegram command registration failed")
         while not stop.is_set():

@@ -16,7 +16,7 @@ from app.keyboards.bots_kb import (
 )
 from app.keyboards.main_kb import main_keyboard
 from app.keyboards.system_kb import sys_inline_keyboard
-from app.services.accounts import get_master_steamid, get_bot_names
+from app.services.accounts import get_master_steamid, listed_bots
 from app.services.asf_api import IPCError, execute, send_asf_command, display_bots
 from app.services.storage import changes, write_json
 
@@ -33,7 +33,7 @@ def power(bot, call):
     _, _, power_data = data.partition("_")
     act, _, target_b = power_data.partition("_")
     if act not in ("start", "stop", "pause", "resume") or (
-        target_b != "ASF" and target_b not in get_bot_names() and target_b not in display_bots()
+        target_b != "ASF" and target_b not in listed_bots() and target_b not in display_bots()
     ):
         return bot.answer_callback_query(call.id, "Недопустимая команда или аккаунт.")
     db.audit(chat_id, f"Запрос {act} · {target_b[:64]}")
@@ -68,7 +68,7 @@ def stealth(bot, call):
     data = call.data
     target_b, mode = data[3:].rsplit("_", 1)
     if mode not in ("Invisible", "Online") or (
-        target_b != "ASF" and target_b not in get_bot_names() and target_b not in display_bots()
+        target_b != "ASF" and target_b not in listed_bots() and target_b not in display_bots()
     ):
         return bot.answer_callback_query(call.id, "Недопустимый статус или аккаунт.")
     label = "Невидимка" if mode == "Invisible" else "В сети"
