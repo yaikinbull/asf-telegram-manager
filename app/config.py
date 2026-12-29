@@ -45,26 +45,19 @@ OWNER_ID = ADMIN_IDS[0]
 DB_PATH = BASE_DIR / (os.getenv("DB_PATH") or "data/bot.db")
 LOG_DIR = BASE_DIR / "logs"
 
-# Enable automatically only for PULSE's public bot ID. Other installations opt in.
+# Both PULSE identities support the guest sandbox during migration.
+_official_bot = BOT_TOKEN.partition(":")[0] in {"9247362493", "9289537520"}
 PULSE_EMOJI = os.getenv("PULSE_EMOJI", "auto").lower()
-PULSE_EMOJI = (
-    BOT_TOKEN.partition(":")[0] == "9247362493"
-    if PULSE_EMOJI == "auto"
-    else PULSE_EMOJI in ("1", "true", "yes")
-)
+PULSE_EMOJI = _official_bot if PULSE_EMOJI == "auto" else PULSE_EMOJI in ("1", "true", "yes")
 
 # Existing private installations must explicitly opt in to the guest sandbox.
 _demo_mode = os.getenv("PULSE_PUBLIC_DEMO", "auto").strip().lower()
-PUBLIC_DEMO = (
-    BOT_TOKEN.partition(":")[0] == "9247362493"
-    if _demo_mode == "auto"
-    else _demo_mode in ("1", "true", "yes")
-)
+PUBLIC_DEMO = _official_bot if _demo_mode == "auto" else _demo_mode in ("1", "true", "yes")
 
 DEMO_ANALYTICS = os.getenv("PULSE_DEMO_ANALYTICS", "1").strip().lower() in ("1", "true", "yes")
 
 DEMO_VISIT_ALERTS = os.getenv(
-    "PULSE_DEMO_VISIT_ALERTS", "1" if BOT_TOKEN.partition(":")[0] == "9247362493" else "0"
+    "PULSE_DEMO_VISIT_ALERTS", "1" if _official_bot else "0"
 ).strip().lower() in ("1", "true", "yes")
 
 STEAM_WEB_API_KEY = os.getenv("STEAM_WEB_API_KEY", "").strip()

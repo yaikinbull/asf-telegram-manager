@@ -574,3 +574,44 @@ def test_ipc_stop_without_directory_permission(isolated, monkeypatch):
     assert "подтвердил" in fleet.account_panel.call_args.args[4]
     with pytest.raises(PermissionError):
         accounts.update_idle_config("ASF", "0")
+
+
+def test_bot_migration_keeps_data_but_not_message_ids(isolated):
+    db = isolated
+    db.bind_telegram("9247362493")
+    db.schedule(1, dict(bot="one", app_id="570", title="game", end_ts=12345))
+    with db.connection() as conn:
+        for key in ["header:1", "panel:1", "inline:1"]:
+            conn.execute("INSERT INTO metadata VALUES(?, '7')", (key,))
+        conn.execute("INSERT INTO notice_queue VALUES(1,7,9)")
+        conn.execute("INSERT INTO notice_archive(chat_id,created,body) VALUES(1,1,'notice')")
+    db.bind_telegram("9289537520")
+    with db.connection() as conn:
+        assert not conn.execute("SELECT * FROM notice_queue").fetchone()
+        assert conn.execute("SELECT body FROM notice_archive").fetchone()[0] == "notice"
+        assert not conn.execute("SELECT * FROM metadata WHERE key IN ('header:1','panel:1','inline:1')").fetchone()
+        conn.execute("INSERT INTO notice_queue VALUES(1,8,9)")
+    db.bind_telegram("9289537520")
+    with db.connection() as conn:
+        assert conn.execute("SELECT mid FROM notice_queue").fetchone()[0] == 8
+    assert db.pending()[0]["bot"] == "one"
+
+
+def test_bot_switch_preserves_other_configuration(tmp_path):
+    import json
+    from deploy.switch_bot import config_change, replace, NEW, OLD
+
+    old, new = OLD + ":fixture", NEW + ":fixture"
+    path = tmp_path / "secrets.json"
+    values = {"TG_TOKEN": old, "OWNER_ID": 1, "ASF_PASS": "example"}
+    path.write_text(json.dumps(values))
+    replace(*config_change(tmp_path, new))
+    assert json.loads(path.read_text()) == dict(values, TG_TOKEN=new)
+    assert path.stat().st_mode & 0o777 == 0o600
+    with pytest.raises(ValueError):
+        config_change(tmp_path, new)
+    env = tmp_path / ".env"
+    data = f"ADMIN_IDS=1,2\r\nBOT_TOKEN='{old}'\r\nASF_IPC_PASSWORD=example\r\n"
+    env.write_bytes(data.encode())
+    replace(*config_change(tmp_path, new))
+    assert env.read_bytes() == data.replace("'" + old + "'", new).encode()

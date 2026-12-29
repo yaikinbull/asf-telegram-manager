@@ -19,6 +19,21 @@ def connection():
             yield conn
 
 
+def bind_telegram(bot_id):
+    """Telegram message IDs are scoped to a chat with a particular bot."""
+    with connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT value FROM metadata WHERE key='telegram_bot_id'").fetchone()
+        if row and row[0] == bot_id:
+            return
+        if row or bot_id == "9289537520":
+            # Never edit or delete unrelated messages after switching accounts.
+            conn.execute("DELETE FROM notice_queue")
+            conn.execute("""DELETE FROM metadata WHERE key GLOB 'panel:*'
+                         OR key GLOB 'header:*' OR key GLOB 'inline:*'""")
+        conn.execute("INSERT OR REPLACE INTO metadata VALUES('telegram_bot_id',?)", (bot_id,))
+
+
 def claim_demo_visit(uid):
     with connection() as conn:
         return (

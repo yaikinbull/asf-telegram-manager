@@ -77,6 +77,7 @@ def guest_commands(english=False):
 def main():
     log = setup_logging()
     db.initialize()
+    db.bind_telegram(BOT_TOKEN.partition(":")[0])
     support.prune()
     log.info("Database ready, %d pending timers", len(db.pending()))
     telebot.logger.addFilter(safe_log)
